@@ -3998,22 +3998,9 @@ void AmsBackendAfc::apply_lane_data(const std::vector<afc::LaneDataRecord>& reco
 }
 
 void AmsBackendAfc::apply_mount_state(bool extruder_set_active_slot, bool afc_stated_unloaded) {
-    // --- AFC's own carriage signal, preferred where it exists ---
-    //
-    // Gated on more than one extruder. A Box Turtle has a single extruder and no
-    // carriage at all; if AFC publishes on_shuttle:false there, reading it would
-    // clear current_slot forever on every single-extruder machine. "No carriage"
-    // and "carriage empty" are not the same claim.
-    //
-    // num_extruders_ rather than extruder_sensors_.size(): it comes from
-    // AFC.extruders, which arrives complete in a single field and is what the
-    // AFC maintainers point to for "how many toolheads does this machine have".
-    // The sensor map is filled in one AFC_extruder object at a time, so early in
-    // a frame it can transiently hold 1 on a six-extruder machine.
-    //
-    // Not consulted mid-change: toolchanger.status is the only source that knows
-    // a swap is under way, and on_shuttle is momentarily false for both the
-    // outgoing and incoming tool.
+    // A single-extruder AFC can report on_shuttle=false without having a carriage.
+    // AFC.extruders supplies the complete count; per-extruder deltas can arrive separately.
+    // During a swap both heads may temporarily report false.
     if (num_extruders_ > 1 && system_info_.mount_state != MountState::CHANGING) {
         int reporters = 0;
         const AfcExtruderSensors* mounted = nullptr;
@@ -4033,36 +4020,38 @@ void AmsBackendAfc::apply_mount_state(bool extruder_set_active_slot, bool afc_st
             if (mounted == nullptr) {
                 system_info_.mount_state = MountState::NONE;
                 system_info_.mounted_tool = -1;
+                system_info_.current_tool = -1;
                 system_info_.current_slot = -1;
                 system_info_.filament_loaded = false;
                 return;
             }
 
             system_info_.mount_state = MountState::MOUNTED;
-            // mounted_tool is an int for consumers that predate extruder-name
-            // identity. -1 is its "unknown" value, already used by the NONE
-            // branch above; the old .value_or(0) here meant a renamed config
-            // had every extruder in turn claim to be T0 as it was parsed.
             system_info_.mounted_tool = tool_index_for_extruder_unlocked(mounted_name);
-
-            // The mounted extruder names its own seated lane. Precise even where
-            // several lanes feed one extruder, which a lane→tool map cannot be.
-            if (!mounted->lane_loaded.empty()) {
-                const int slot = slots_.index_of(mounted->lane_loaded);
-                if (slot >= 0) {
-                    system_info_.current_slot = slot;
-                    const helix::printer::SlotEntry* entry = slots_.get(slot);
-                    if (entry != nullptr && entry->info.status != SlotStatus::UNKNOWN) {
-                        system_info_.filament_loaded = (entry->info.status == SlotStatus::LOADED);
+            // A head number and an AFC T number are independent. Prefer the seated
+            // lane's tool; an empty head is represented by its lowest routed T number.
+            const int slot =
+                mounted->lane_loaded.empty() ? -1 : slots_.index_of(mounted->lane_loaded);
+            int tool = slot < 0 ? -1 : slots_.tool_for_slot(slot);
+            if (tool < 0) {
+                const auto mapping = tool_mapping_unlocked();
+                const auto extruder = klipper_extruder_name_unlocked(mounted_name);
+                for (size_t i = 0; i < mapping.size(); ++i) {
+                    const auto* entry = slots_.get(mapping[i]);
+                    if (entry && !extruder.empty() && entry->info.extruder_name == extruder) {
+                        tool = static_cast<int>(i);
+                        break;
                     }
-                    return;
                 }
             }
-
-            // Mounted but holding nothing: a real state, not a reason to keep a
-            // stale slot from whoever was mounted before.
-            system_info_.current_slot = -1;
-            system_info_.filament_loaded = false;
+            system_info_.current_tool = tool;
+            system_info_.current_slot = slot;
+            if (slot < 0) {
+                system_info_.filament_loaded = false;
+            } else if (const auto* entry = slots_.get(slot);
+                       entry && entry->info.status != SlotStatus::UNKNOWN) {
+                system_info_.filament_loaded = entry->info.status == SlotStatus::LOADED;
+            }
             return;
         }
     }
@@ -5532,6 +5521,15 @@ helix::printer::EndlessSpoolCapabilities AmsBackendAfc::get_endless_spool_capabi
 
 std::vector<int> AmsBackendAfc::get_tool_mapping() const {
     std::lock_guard<std::mutex> lock(mutex_);
+    return tool_mapping_unlocked();
+}
+
+bool AmsBackendAfc::carriage_can_be_empty() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return has_toolchanger_unit_locked() || system_info_.mount_state != MountState::UNKNOWN;
+}
+
+std::vector<int> AmsBackendAfc::tool_mapping_unlocked() const {
     std::vector<int> mapping = slots_.build_system_info().tool_to_slot_map;
     // The extras of a multi-tool lane run that lane too.
     for (const auto& [lane_name, tools] : lane_map_tools_) {

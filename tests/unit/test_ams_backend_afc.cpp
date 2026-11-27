@@ -614,10 +614,7 @@ class AmsBackendAfcTestHelper : public AmsBackendAfc {
     // exactly as query_afc_configfile_topology() stores them.
     void seed_extruder_klipper_names(
         const std::unordered_map<std::string, std::string>& section_to_klipper) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        AfcTestAccess::extruder_klipper_names(*this) = section_to_klipper;
-        AfcTestAccess::configfile_answered(*this) = true; // stands in for the query having landed
-        AfcTestAccess::extruder_tool_index_warned(*this).clear();
+        AfcTestAccess::seed_extruder_names(*this, section_to_klipper);
     }
 
     int tool_index_for(const std::string& ext_name) const {

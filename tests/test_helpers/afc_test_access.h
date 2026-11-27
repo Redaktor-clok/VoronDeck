@@ -29,6 +29,14 @@ namespace helix {
 // the member, so the narrowness is in the member each one names.
 class AfcTestAccess {
   public:
+    static void seed_extruder_names(AmsBackendAfc& b,
+                                    std::unordered_map<std::string, std::string> names) {
+        std::lock_guard<std::mutex> lock(b.mutex_);
+        b.extruder_klipper_names_ = std::move(names);
+        b.configfile_answered_ = true;
+        b.extruder_tool_index_warned_.clear();
+    }
+
     // --- private data -------------------------------------------------------
     // `auto&` deduces each member's own type, so adding an accessor never
     // restates a declaration that would then have to track the backend's.

@@ -529,6 +529,7 @@ class AmsBackendAfc : public AmsSubscriptionBackend {
      * @return Vector where index=tool, value=slot
      */
     [[nodiscard]] std::vector<int> get_tool_mapping() const override;
+    [[nodiscard]] bool carriage_can_be_empty() const override;
 
     /// AFC echoes each lane's `map` field back over the subscription, so a
     /// restore can be confirmed against firmware truth rather than our own
@@ -1057,6 +1058,7 @@ class AmsBackendAfc : public AmsSubscriptionBackend {
 
     /// True when AFC publishes a `Toolchanger` unit: its heads are mounted by
     /// AFC_SELECT_TOOL, not by T{n}. @pre mutex_ held.
+    [[nodiscard]] std::vector<int> tool_mapping_unlocked() const;
     [[nodiscard]] bool has_toolchanger_unit_locked() const;
 
     /// False only when configfile has answered and no AFC_extruder section

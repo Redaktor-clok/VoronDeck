@@ -1711,14 +1711,8 @@ void PrinterPrintState::publish_lifecycle_state() {
     const int derived = static_cast<int>(derive_print_state(job_state, phase));
     const int current = lv_subject_get_int(&print_lifecycle_);
 
-    // Written BEFORE print_lifecycle, not after, and not from an observer on it.
-    //
-    // lv_subject_set_int() notifies synchronously, so any consumer reached by
-    // print_lifecycle's observers runs before a later write here would land -
-    // publishing the boolean second would let a widget built inside such an
-    // observer see the stale value. Ordering it first closes that, and is safe
-    // in the other direction because job_holds_machine has only XML consumers
-    // (bind_state_if_eq), none of which reads print_lifecycle back.
+    // Publish the hold before notifying synchronous lifecycle observers: a newly
+    // built widget and a concurrent config callback must both see the current hold.
     const int holds = job_holds_machine(static_cast<PrintState>(derived)) ? 1 : 0;
     job_active_.store(holds != 0);
     lv_subject_set_int(&job_holds_machine_, holds);

@@ -149,10 +149,7 @@ class AfcSharedExtruderHelper : public AmsBackendAfc {
     /// configfile.settings. client_ is null here, so
     /// query_afc_configfile_topology() never runs.
     void seed_extruder_klipper_names(std::unordered_map<std::string, std::string> names) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        AfcTestAccess::extruder_klipper_names(*this) = std::move(names);
-        AfcTestAccess::configfile_answered(*this) = true; // stands in for the query having landed
-        AfcTestAccess::extruder_tool_index_warned(*this).clear();
+        AfcTestAccess::seed_extruder_names(*this, std::move(names));
     }
 };
 } // namespace helix

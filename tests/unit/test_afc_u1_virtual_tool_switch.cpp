@@ -64,13 +64,9 @@ class AfcU1VirtualToolHelper : public AmsBackendAfc {
             hubs.push_back(hub.get<std::string>());
         }
         set_discovered_lanes(lanes, hubs);
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            // The reporter's `[AFC_extruder eN] extruder_name:` lines.
-            AfcTestAccess::extruder_klipper_names(*this) = {
-                {"e0", "extruder"}, {"e1", "extruder1"}, {"e2", "extruder2"}, {"e3", "extruder3"}};
-            AfcTestAccess::configfile_answered(*this) = true;
-        }
+        AfcTestAccess::seed_extruder_names(
+            *this,
+            {{"e0", "extruder"}, {"e1", "extruder1"}, {"e2", "extruder2"}, {"e3", "extruder3"}});
         running_ = true;
         // The first frame creates the slots, so per-lane data parsed during it
         // lands before they exist.
