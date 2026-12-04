@@ -2227,6 +2227,25 @@ TEST_CASE("PrinterState tracks pause_resume.is_paused", "[printer-state][pause]"
         REQUIRE_FALSE(state.is_paused()); // unchanged from default
     }
 
+    SECTION("discovery replay seeds a connection until its first live pause value") {
+        const json paused = {{"pause_resume", {{"is_paused", true}}}};
+        const json running = {{"pause_resume", {{"is_paused", false}}}};
+        const auto first = state.network_state().klippy_epoch();
+        state.update_from_status(paused, 0, true, first);
+        REQUIRE(state.is_paused());
+        state.update_from_status(running, 0, false, first);
+        state.update_from_status(paused, 0, true, first);
+        REQUIRE_FALSE(state.is_paused());
+        state.update_from_status(paused, 0, false, first);
+        state.update_from_status(running, 0, true, first);
+        REQUIRE(state.is_paused());
+        state.network_state().reset_klippy_state_freshness();
+        const auto second = state.network_state().klippy_epoch();
+        state.update_from_status(running, 0, true, second);
+        state.update_from_status(paused, 0, false, first);
+        REQUIRE_FALSE(state.is_paused());
+    }
+
     SECTION("ignores pause_resume update with non-boolean is_paused") {
         json status = {{"pause_resume", {{"is_paused", 1}}}};
         state.update_from_status(status);

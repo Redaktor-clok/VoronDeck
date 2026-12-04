@@ -957,6 +957,7 @@ class PrinterState {
 
     /// Klipper pause_resume.is_paused: true when the print is paused via PAUSE gcode
     bool is_paused_ = false;
+    std::optional<uint64_t> live_pause_epoch_;
 
     // ============================================================================
     // Main-thread internal methods (run from queued callbacks)

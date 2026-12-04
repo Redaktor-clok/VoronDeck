@@ -384,7 +384,14 @@ void PrinterState::update_from_status(const json& state, double eventtime,
     if (state.contains("pause_resume")) {
         const auto& pr = state["pause_resume"];
         if (pr.contains("is_paused") && pr["is_paused"].is_boolean()) {
-            is_paused_ = pr["is_paused"].get<bool>();
+            const auto epoch = network_state_.klippy_epoch();
+            if ((!frame_epoch || *frame_epoch == epoch) &&
+                (!from_cached_snapshot || live_pause_epoch_ != epoch)) {
+                is_paused_ = pr["is_paused"].get<bool>();
+                if (!from_cached_snapshot) {
+                    live_pause_epoch_ = epoch;
+                }
+            }
         }
     }
 
