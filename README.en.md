@@ -26,7 +26,7 @@ VoronDeck develops the interface for Voron and NEMESIS projects: simplified spoo
 
 ![VoronDeck in landscape and portrait](assets/presentation/en/vorondeck-two-orientations-v1.png)
 
-> **VoronDeck 1.0.1 — stable release.** A ready-to-install package is available for Linux `aarch64` with glibc 2.30 or newer. The main repository and stable updates are public; the beta channel remains private.
+> **VoronDeck 1.0.3 — stable release.** A ready-to-install package is available for Linux `aarch64` with glibc 2.30 or newer. The main repository and stable updates are public; the beta channel remains private.
 
 ## Features
 
