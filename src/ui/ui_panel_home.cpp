@@ -133,9 +133,11 @@ void HomePanel::init_subjects() {
     // Widget-specific callbacks (LED, power, temp, network, fan, macro, etc.)
     // are self-registered by each widget in their attach() method.
     register_xml_callbacks({
-        {"on_home_active_print_clicked", [](lv_event_t*) {
+        {"on_home_active_print_clicked",
+         [](lv_event_t*) {
              auto& panel = get_global_home_panel();
-             if (lv_subject_get_int(panel.printer_state_.print_state().get_print_active_subject())) {
+             if (lv_subject_get_int(
+                     panel.printer_state_.print_state().get_print_active_subject())) {
                  PrintStatusPanel::push_overlay(panel.parent_screen_);
              }
          }},
