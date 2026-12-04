@@ -501,3 +501,24 @@ TEST_CASE_METHOD(KlippyFreshnessFixture, "Klippy freshness: null webhooks.state 
         CHECK(klippy() == KlippyState::SHUTDOWN);
     }
 }
+
+TEST_CASE_METHOD(KlippyFreshnessFixture,
+                 "Discovery replay seeds a connection until its first live pause value",
+                 "[printer-state][pause][freshness]") {
+    const nlohmann::json paused = {{"pause_resume", {{"is_paused", true}}}};
+    const nlohmann::json running = {{"pause_resume", {{"is_paused", false}}}};
+    const auto first = state.network_state().klippy_epoch();
+    state.update_from_status(paused, 0, true, first);
+    REQUIRE(state.is_paused());
+    state.update_from_status(running, 0, false, first);
+    state.update_from_status(paused, 0, true, first);
+    REQUIRE_FALSE(state.is_paused());
+    state.update_from_status(paused, 0, false, first);
+    state.update_from_status(running, 0, true, first);
+    REQUIRE(state.is_paused());
+    state.network_state().reset_klippy_state_freshness();
+    const auto second = state.network_state().klippy_epoch();
+    state.update_from_status(running, 0, true, second);
+    state.update_from_status(paused, 0, false, first);
+    REQUIRE_FALSE(state.is_paused());
+}
