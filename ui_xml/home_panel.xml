@@ -18,7 +18,8 @@
   <view extends="lv_obj"
         width="100%" height="100%" style_pad_all="0" style_pad_gap="0" style_border_width="0"
         style_bg_color="#screen_bg" flex_flow="column" scrollable="false">
-    <ui_button name="home_active_print" width="100%" height="#button_height" layout="row" text="Print Status" hidden="true">
+    <ui_button name="home_active_print"
+               width="100%" height="#button_height" layout="row" text="Print Status" hidden="true">
       <bind_flag_if_eq subject="print_active" flag="hidden" ref_value="0"/>
       <text_body bind_text="print_progress_text" clickable="false" event_bubble="true"/>
       <event_cb trigger="clicked" callback="on_home_active_print_clicked"/>
