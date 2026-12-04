@@ -13,6 +13,7 @@
 #include "ui_next_tick.h"
 #include "ui_overlay_network_settings.h"
 #include "ui_panel_ams.h"
+#include "ui_panel_print_status.h"
 #include "ui_printer_manager_overlay.h"
 #include "ui_timer_guard.h"
 #include "ui_update_queue.h"
@@ -132,6 +133,12 @@ void HomePanel::init_subjects() {
     // Widget-specific callbacks (LED, power, temp, network, fan, macro, etc.)
     // are self-registered by each widget in their attach() method.
     register_xml_callbacks({
+        {"on_home_active_print_clicked", [](lv_event_t*) {
+             auto& panel = get_global_home_panel();
+             if (lv_subject_get_int(panel.printer_state_.print_state().get_print_active_subject())) {
+                 PrintStatusPanel::push_overlay(panel.parent_screen_);
+             }
+         }},
         {"on_home_grid_pressed", on_home_grid_pressed},
         {"on_home_grid_long_press", on_home_grid_long_press},
         {"on_home_grid_clicked", on_home_grid_clicked},
