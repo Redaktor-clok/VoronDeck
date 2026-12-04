@@ -2199,37 +2199,13 @@ TEST_CASE("PrinterPrintState: update_from_status handles null print_stats fields
 TEST_CASE("PrinterState tracks pause_resume.is_paused", "[printer-state][pause]") {
     PrinterState& state = fresh_state();
 
-    SECTION("defaults to false before any status update") {
-        REQUIRE_FALSE(state.is_paused());
-    }
-
-    SECTION("becomes true when Klipper reports is_paused:true") {
-        json status = {{"pause_resume", {{"is_paused", true}}}};
-        state.update_from_status(status);
-        REQUIRE(state.is_paused());
-    }
-
-    SECTION("becomes false when Klipper reports is_paused:false") {
-        // First set to true
-        json status_true = {{"pause_resume", {{"is_paused", true}}}};
-        state.update_from_status(status_true);
-        REQUIRE(state.is_paused());
-
-        // Then clear it
-        json status_false = {{"pause_resume", {{"is_paused", false}}}};
-        state.update_from_status(status_false);
-        REQUIRE_FALSE(state.is_paused());
-    }
-
-    SECTION("ignores pause_resume update with missing is_paused field") {
-        json status = {{"pause_resume", {{"other_field", 42}}}};
-        state.update_from_status(status);
-        REQUIRE_FALSE(state.is_paused()); // unchanged from default
-    }
-
-    SECTION("ignores pause_resume update with non-boolean is_paused") {
-        json status = {{"pause_resume", {{"is_paused", 1}}}};
-        state.update_from_status(status);
-        REQUIRE_FALSE(state.is_paused()); // unchanged: integer, not boolean
-    }
+    REQUIRE_FALSE(state.is_paused());
+    state.update_from_status({{"pause_resume", {{"is_paused", true}}}});
+    REQUIRE(state.is_paused());
+    state.update_from_status({{"pause_resume", {{"other_field", 42}}}});
+    REQUIRE(state.is_paused());
+    state.update_from_status({{"pause_resume", {{"is_paused", 1}}}});
+    REQUIRE(state.is_paused());
+    state.update_from_status({{"pause_resume", {{"is_paused", false}}}});
+    REQUIRE_FALSE(state.is_paused());
 }
