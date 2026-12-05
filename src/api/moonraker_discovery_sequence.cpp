@@ -100,6 +100,55 @@ bool probe_snapshot_reachable(const std::string& snapshot_url) {
     return false;
 }
 
+// Check the response headers without collecting the open-ended MJPEG body.
+static bool probe_mjpeg_stream(const WebcamInfo& cam) {
+    if (!webcam::is_mjpeg_service(cam.service) || cam.stream_url.empty())
+        return false;
+    std::string url = cam.stream_url;
+    if (url.front() == '/') {
+        if (auto* api = get_moonraker_api())
+            api->resolve_webcam_url(url);
+    }
+    if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0)
+        return false;
+
+    auto req = std::make_shared<HttpRequest>();
+    req->method = HTTP_GET;
+    req->url = url;
+    req->connect_timeout = kSnapshotProbeConnectTimeoutSec;
+    req->timeout = kSnapshotProbeConnectTimeoutSec;
+    bool reachable = false;
+    req->http_cb = [&](HttpMessage* msg, http_parser_state state, const char*, size_t) {
+        if (state != HP_HEADERS_COMPLETE)
+            return;
+        const auto* response = static_cast<HttpResponse*>(msg);
+        const std::string type = msg->GetHeader("Content-Type");
+        const auto mime = text_io::trim(std::string_view(type).substr(0, type.find(';')));
+        reachable = response->status_code == 200 &&
+                    (text_io::equals_ignore_case(mime, "multipart/x-mixed-replace") ||
+                     text_io::equals_ignore_case(mime, "image/jpeg"));
+        req->Cancel();
+    };
+    requests::request(req);
+    return reachable;
+}
+
+void probe_configured_webcam(WebcamInfo& cam) {
+    const auto& snapshot = cam.snapshot_url;
+    if (snapshot.rfind("http://", 0) != 0 && snapshot.rfind("https://", 0) != 0)
+        return;
+    if (probe_snapshot_reachable(snapshot))
+        return;
+    if (probe_mjpeg_stream(cam)) {
+        spdlog::debug("[Discovery] Webcam '{}' is streaming without a snapshot", cam.name);
+        cam.snapshot_url.clear();
+        return;
+    }
+    spdlog::warn("[Discovery] Configured webcam '{}' unreachable at {}",
+                 cam.name.empty() ? "<unnamed>" : cam.name, snapshot);
+    cam.unavailable_reason = "unreachable at " + snapshot;
+}
+
 MoonrakerDiscoverySequence::MoonrakerDiscoverySequence(MoonrakerClient& client) : client_(client) {}
 
 void MoonrakerDiscoverySequence::clear_cache() {
@@ -408,30 +457,21 @@ void MoonrakerDiscoverySequence::detect_webcam(json service_state, bool probe_lo
                 }
             }
 
-            auto is_absolute = [](const std::string& u) {
-                return u.rfind("http://", 0) == 0 || u.rfind("https://", 0) == 0;
-            };
-
             // Guard against a stale ABSOLUTE webcam URL вЂ” e.g. an
             // install-time-detected LAN IP that has since changed via DHCP, or
             // an IOT-subnet address unreachable from here. A registered-but-
             // dead entry otherwise wins over (and suppresses) the localhost
-            // probe below, leaving the camera silently broken. Probe the
-            // SNAPSHOT url only вЂ” it returns and closes, unlike an MJPEG stream
-            // that would hang until the timeout and read as a false negative.
+            // probe below, leaving the camera silently broken. An MJPEG camera
+            // can still serve video when its separate snapshot endpoint fails.
             // Relative URLs are skipped: they resolve against the Moonraker
             // base and are the churn-immune case we don't need to second-guess.
-            // One probe per discovery: only the auto-pick winner is checked.
+            // Only the auto-pick winner is checked.
             auto chosen = webcam::auto_pick_index(cams);
             if (chosen) {
-                const std::string& snapshot_url = cams[*chosen].snapshot_url;
-                if (is_absolute(snapshot_url) && !probe_snapshot_reachable(snapshot_url)) {
-                    WebcamInfo& cam = cams[*chosen];
-                    spdlog::warn("[Discovery] Configured webcam '{}' unreachable at {}",
-                                 cam.name.empty() ? "<unnamed>" : cam.name, snapshot_url);
-                    cam.unavailable_reason = "unreachable at " + snapshot_url;
+                auto& cam = cams[*chosen];
+                probe_configured_webcam(cam);
+                if (!cam.unavailable_reason.empty())
                     chosen = webcam::auto_pick_index(cams);
-                }
             }
 
             if (chosen) {

@@ -64,6 +64,16 @@ class ProbeServer : public test::LoopbackHttpServer {
             resp->body = "no such camera";
             return 404;
         });
+        service().GET("/live", [](HttpRequest*, HttpResponse* resp) {
+            resp->SetHeader("Content-Type", "multipart/x-mixed-replace; boundary=frame");
+            resp->body = "--frame\r\nContent-Type: image/jpeg\r\n\r\n" + kJpegBody + "\r\n";
+            return 200;
+        });
+        service().GET("/login", [](HttpRequest*, HttpResponse* resp) {
+            resp->SetHeader("Content-Type", "text/html");
+            resp->body = "<html>Sign in</html>";
+            return 200;
+        });
         start();
     }
 };
@@ -78,6 +88,34 @@ template <typename Fn> long long time_ms(Fn&& fn) {
 }
 
 } // namespace
+
+TEST_CASE("A failed snapshot does not discard an independently working MJPEG stream",
+          "[webcam][discovery][probe]") {
+    ProbeServer server;
+    REQUIRE(server.started());
+    WebcamInfo cam;
+    cam.service = "mjpegstreamer";
+    cam.snapshot_url = server.url("/missing.jpg");
+    cam.stream_url = server.url("/live");
+
+    SECTION("working stream remains selectable for video only") {
+        probe_configured_webcam(cam);
+        CHECK(cam.unavailable_reason.empty());
+        CHECK(cam.snapshot_url.empty());
+        CHECK(webcam::auto_pick({cam}).has_value());
+        CHECK_FALSE(webcam::photo_pick({cam}).has_value());
+    }
+    SECTION("HTTP success for a login page does not identify a camera") {
+        cam.stream_url = server.url("/login");
+        probe_configured_webcam(cam);
+        CHECK_FALSE(webcam::auto_pick({cam}).has_value());
+    }
+    SECTION("snapshot-only services keep their existing fallback") {
+        cam.service = "webrtc-go2rtc";
+        probe_configured_webcam(cam);
+        CHECK_FALSE(webcam::auto_pick({cam}).has_value());
+    }
+}
 
 TEST_CASE("Snapshot probe accepts an endpoint slower than the connect budget",
           "[webcam][discovery][probe][1205][slow]") {

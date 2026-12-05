@@ -419,4 +419,7 @@ inline constexpr int kSnapshotProbeTotalTimeoutSec = 6;
  */
 [[nodiscard]] bool probe_snapshot_reachable(const std::string& snapshot_url);
 
+/// Check the auto-selected camera's absolute snapshot URL and retain a usable MJPEG feed.
+void probe_configured_webcam(WebcamInfo& cam);
+
 } // namespace helix
