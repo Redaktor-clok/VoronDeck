@@ -9,14 +9,14 @@
 # plugins, timelapse viewer, screensaver, calibration panels, sound, desktop
 # mocks, the Linux platform backends, the concrete libhv client). An entry
 # carrying only the default '# not in the v1 Core+AMS cut' note is covered by
-# that rule and needs nothing more — writing 200 restatements of it would bury
+# that rule and needs nothing more вЂ” writing 200 restatements of it would bury
 # the entries that DO have something specific to say. Add a specific trailing
 # '# reason' when, and only when, the real reason differs from the blanket
 # rule (a link constraint, a conditional CMake arm, an ESP-side replacement).
 #
 # Extend with:
 #   python3 scripts/check_esp32_app_srcs.py --write-exclusions --force
-# --force MERGES — existing entries and their hand-written reasons are kept,
+# --force MERGES вЂ” existing entries and their hand-written reasons are kept,
 # only newly-undecided files are added. Delete this file first for a re-seed.
 
 # --- whole directories excluded ---
@@ -48,7 +48,7 @@ src/api/gpu_libs.cpp  # not in the v1 Core+AMS cut
 src/api/input_device_scanner.cpp  # not in the v1 Core+AMS cut
 src/api/mock_http_file_server.cpp  # not in the v1 Core+AMS cut
 src/api/moonraker_api_mock.cpp  # not in the v1 Core+AMS cut
-src/api/moonraker_api_power.cpp  # hv/requests.h — Moonraker device_power is REST-only
+src/api/moonraker_api_power.cpp  # hv/requests.h вЂ” Moonraker device_power is REST-only
 src/api/moonraker_auth_http.cpp  # libhv request hook; the firmware sends the key in EspMoonrakerClient
 src/api/moonraker_client.cpp  # not in the v1 Core+AMS cut
 src/api/moonraker_client_mock.cpp  # not in the v1 Core+AMS cut
@@ -78,6 +78,7 @@ src/api/usb_backend.cpp  # not in the v1 Core+AMS cut
 src/api/usb_backend_linux.cpp  # not in the v1 Core+AMS cut
 src/api/usb_backend_mock.cpp  # not in the v1 Core+AMS cut
 src/api/usb_manager.cpp  # not in the v1 Core+AMS cut
+src/api/webcam_probe.cpp  # Linux discovery HTTP probes
 src/api/webcam_service_health.cpp  # camera service health; only consumer is the excluded discovery sequence
 src/api/wifi_backend_mock.cpp  # not in the v1 Core+AMS cut
 src/api/wifi_backend_netd.cpp  # not in the v1 Core+AMS cut

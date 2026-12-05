@@ -1,26 +1,8 @@
 // Copyright (C) 2025-2026 356C LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/**
- * @file test_webcam_snapshot_probe.cpp
- * @brief Unit tests for helix::probe_snapshot_reachable().
- *
- * Discovery guards against a stale ABSOLUTE webcam snapshot URL (an install-time
- * LAN IP since changed by DHCP) by probing it once at startup. The probe must
- * separate two answers that a single timeout conflates:
- *
- *   - "nothing is listening"      → reject, and reject fast
- *   - "listening, but slow"       → accept
- *
- * A go2rtc endpoint transcoding H.264 waits for the next keyframe before it can
- * emit a JPEG — measured at up to ~2.9s on a Pi 5. libhv clamps the connect phase
- * to MIN(connect_timeout, timeout), so the old single 2s budget covered both
- * phases and rejected that live camera exactly like a dead host
- * (prestonbrown/helixscreen#1205).
- *
- * These tests run against a real local HTTP server, not a mock: the behavior under
- * test lives entirely in libhv's timeout handling, which a mock would not exercise.
- */
+// A real HTTP server exercises libhv's distinct connection and response deadlines.
+// A go2rtc snapshot may wait for a keyframe while its host is already reachable.
 
 #include "../../include/moonraker_discovery_sequence.h"
 #include "../test_helpers/loopback_http_server.h"
@@ -36,13 +18,9 @@ using namespace helix;
 
 namespace {
 
-/// Milliseconds the "slow camera" endpoint stalls before answering. Above the 2s
-/// connect budget so it fails under the old single-timeout scheme, and comfortably
-/// under the total budget so it must pass under the new one.
+// Above the connect timeout and below the response timeout (#1205).
 constexpr int kSlowResponseMs = 2500;
 
-/// Smallest bytes that look like a JPEG. Content is irrelevant to the probe (it
-/// only reads the status code) but a realistic body keeps the fixture honest.
 const std::string kJpegBody = "\xFF\xD8\xFF\xE0 fake jpeg payload \xFF\xD9";
 
 /// The probe fixtures, served for the life of the object.
@@ -127,22 +105,12 @@ TEST_CASE("Snapshot probe accepts an endpoint slower than the connect budget",
     REQUIRE(probe_snapshot_reachable(server.url("/slow.jpg")));
 }
 
-TEST_CASE("Snapshot probe accepts an endpoint that answers immediately",
+TEST_CASE("Snapshot probe distinguishes an available snapshot from a missing one",
           "[webcam][discovery][probe][1205]") {
     ProbeServer server;
     REQUIRE(server.started());
-
-    REQUIRE(probe_snapshot_reachable(server.url("/fast.jpg")));
-}
-
-TEST_CASE("Snapshot probe rejects a reachable host that has no camera there",
-          "[webcam][discovery][probe][1205]") {
-    ProbeServer server;
-    REQUIRE(server.started());
-
-    // A 200 is the only acceptable answer — a 404 means the URL is stale even
-    // though something is listening.
-    REQUIRE_FALSE(probe_snapshot_reachable(server.url("/missing.jpg")));
+    CHECK(probe_snapshot_reachable(server.url("/fast.jpg")));
+    CHECK_FALSE(probe_snapshot_reachable(server.url("/missing.jpg")));
 }
 
 TEST_CASE("Snapshot probe rejects a dead address without waiting out the response budget",
@@ -154,17 +122,7 @@ TEST_CASE("Snapshot probe rejects a dead address without waiting out the respons
     const long long elapsed_ms = time_ms([&] { reachable = probe_snapshot_reachable(dead); });
 
     REQUIRE_FALSE(reachable);
-    // The point of a separate connect budget: raising the response timeout must not
-    // make the stale-address case — the reason this probe exists — any slower. A
-    // refused connection returns immediately; the assertion guards against a future
-    // change that folds the two budgets back together.
     REQUIRE(elapsed_ms < kSnapshotProbeTotalTimeoutSec * 1000);
-}
-
-TEST_CASE("Snapshot probe allows a live endpoint more time than a dead one",
-          "[webcam][discovery][probe][1205]") {
-    // The two budgets must stay distinct. Collapsing them (as the pre-#1205 code
-    // did, with a single 2s total) is what rejected the reporter's camera.
     REQUIRE(kSnapshotProbeTotalTimeoutSec > kSnapshotProbeConnectTimeoutSec);
 }
 
