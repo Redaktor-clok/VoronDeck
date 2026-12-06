@@ -1,28 +1,8 @@
 // Copyright (C) 2025-2026 356C LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/**
- * @file test_setting_dropdown_row_bind_selected.cpp
- * @brief setting_dropdown_row must open on the persisted option, not option 0.
- *
- * The component wraps an lv_dropdown, and the engine implements bind_selected on
- * that inner widget. A binding attribute written on the component instance
- * therefore reaches the dropdown only if setting_dropdown_row declares it in
- * <api> and forwards it, the way setting_action_row forwards bind_description to
- * its label's bind_text. An attribute the <api> does not declare is dropped at
- * the component boundary with no parse error, so the row still builds and the
- * dropdown still reads index 0 — indistinguishable from a working binding unless
- * the selection itself is asserted.
- *
- * None of the rows here have a C++ seeding fallback, so the binding is the only
- * thing putting the saved value on screen.
- *
- * bind_selected is one-way on purpose. The rows' value_changed callbacks already
- * write their subject through the settings managers, and AboutSettingsOverlay's
- * channel handler vetoes an unconfigured Dev channel by restoring the previous
- * value it reads back from that subject — which only works while nothing else
- * writes the subject ahead of it.
- */
+// The XML row forwards bind_selected to its dropdown. Settings callbacks own
+// writes so a veto can still read and restore the previously saved value.
 
 #include "ui_settings_safety.h"
 #include "ui_update_queue.h"
@@ -39,6 +19,24 @@
 #include "../catch_amalgamated.hpp"
 
 using helix::ui::UpdateQueue;
+
+TEST_CASE_METHOD(LVGLUITestFixture, "Replacing dropdown options updates the list label",
+                 "[dropdown][lvgl_patch]") {
+    lv_obj_t* dropdown = lv_dropdown_create(test_screen());
+    lv_dropdown_set_options_static(dropdown, "PLA\nPETG");
+    lv_dropdown_open(dropdown);
+    lv_obj_t* list = lv_dropdown_get_list(dropdown);
+    REQUIRE(list != nullptr);
+    lv_obj_t* label = lv_obj_get_child(list, 0);
+    REQUIRE(label != nullptr);
+    lv_dropdown_set_options_static(dropdown, "ASA\nABS");
+    CHECK(std::string(lv_label_get_text(label)) == "ASA\nABS");
+    lv_dropdown_close(dropdown);
+    lv_dropdown_set_options(dropdown, "TPU");
+    CHECK(std::string(lv_label_get_text(label)) == "TPU");
+    lv_dropdown_clear_options(dropdown);
+    CHECK(lv_label_get_text(label)[0] == '\0');
+}
 
 namespace {
 

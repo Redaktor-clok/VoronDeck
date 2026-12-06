@@ -1461,25 +1461,17 @@ AmsBackendHappyHare::recovery_actions_locked(bool print_paused) const {
     // Caller holds mutex_.
     std::vector<helix::RecoveryAction> actions;
 
-    // Resume after the user clears the fault, primary while a print is paused.
-    // A fault outside a print (a failed load or home) has nothing to resume, so
-    // Recover leads there. Resuming extrudes on the next move: needs the hotend.
+    // A failed standalone load has nothing to resume; Recover leads instead.
     if (print_paused) {
         actions.push_back({lv_tr("Resume"), "RESUME", "hh::resume", "primary",
                            /*needs_hot_nozzle=*/true});
     }
 
-    // Bare MMU_RECOVER: HH detects the filament position with its own
-    // sensors. Our loaded flag reads false for every position HH reports as
-    // Unknown, so asserting it would tell HH "unloaded" about filament stuck
-    // mid-bowden. State-only, so it stays available on a cold nozzle.
-    const bool loaded = system_info_.filament_loaded;
+    // Bare MMU_RECOVER lets HH check its sensors when filament may be stuck mid-bowden.
     actions.push_back(
         {lv_tr("Recover"), "MMU_RECOVER", "hh::recover", print_paused ? "" : "primary"});
 
-    // If filament is at the toolhead, offer an explicit unload. Pulls filament
-    // back out through the melt zone, so it needs heat.
-    if (loaded) {
+    if (system_info_.filament_loaded) {
         actions.push_back({lv_tr("Unload"), "MMU_UNLOAD", "hh::unload", "",
                            /*needs_hot_nozzle=*/true});
     }
@@ -1492,18 +1484,22 @@ AmsBackendHappyHare::recovery_actions_locked(bool print_paused) const {
 std::optional<helix::ErrorEvent>
 AmsBackendHappyHare::classify_error(const std::string& raw_line,
                                     const helix::ClassifyContext& ctx) const {
-    // Only `!!` emergency lines are candidates (matches AFC).
-    if (!helix::is_bang_line(raw_line)) {
+    if (!helix::is_bang_line(raw_line))
         return std::nullopt;
+    const auto bare = helix::strip_bang_prefix(raw_line);
+    const bool header = tio::trim(bare) == "Load sequence failed because:";
+    // Recognize HH's notices, leaving unrelated Klipper or macro errors to the generic classifier.
+    if (header || bare.rfind("Alert: Automatically heating extruder to ", 0) == 0 ||
+        bare.rfind("Warning: Klipper reported out of range gcode position", 0) == 0) {
+        helix::ErrorEvent event;
+        event.source = helix::ErrorSource::HAPPY_HARE;
+        event.severity = header ? helix::ErrorSeverity::INFO : helix::ErrorSeverity::WARNING;
+        event.raw_detail = bare;
+        event.detail = header ? bare : std::string(tio::trim(bare.substr(bare.find(':') + 1)));
+        return event;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-
-    // Every HH fault goes through its log_error as `!! MMU issue...`: in a print
-    // "MMU issue detected. <msg>\nReason: <reason>", outside one (a load or home
-    // the user asked for) "MMU issue: <reason>" with no pause at all. A line
-    // naming no reason while HH holds a pause is still HH's while it is paused.
-    const std::string bare = helix::strip_bang_prefix(raw_line);
     std::string reason;
     if (bare.rfind("MMU issue", 0) == 0) {
         if (const auto at = bare.find("\nReason: "); at != std::string::npos) {

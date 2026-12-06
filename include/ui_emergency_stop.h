@@ -266,6 +266,7 @@ class EmergencyStopOverlay {
     // shutdown at startup is delivered separately via the
     // MoonrakerEventType::KLIPPY_SHUTDOWN event in MoonrakerManager.
     bool klippy_state_initial_seen_ = false;
+    std::atomic<bool> klippy_state_reported_{false};
 
     // Recovery dialog state
     RecoveryReason recovery_reason_ = RecoveryReason::NONE;
@@ -356,6 +357,7 @@ class EmergencyStopOverlay {
     /// Arm the one-shot re-check for the current suppression deadline, and reset
     /// the decline budget. Main thread only - it calls lv_timer_create().
     void arm_recovery_recheck();
+    RecoveryReason reason_for_current_state(RecoveryReason reason) const;
 
     /// Arm the one-shot re-check a fixed delay from now, leaving the decline
     /// budget alone. The retry half of arm_recovery_recheck(), which cannot use

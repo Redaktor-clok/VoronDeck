@@ -3830,57 +3830,24 @@ TEST_CASE("Happy Hare classify_error: which lines it claims, what it says, how t
         J frame; // null = none
         bool paused;
         std::string line;
-        bool claimed;
-        std::string detail; // exact ("" = not checked)
-        std::string title;  // "" = not checked
-        std::vector<const char*> offers;
-        std::vector<const char*> withholds;
-        const char* first; // first recovery's log tag ("" = not checked)
+        bool claimed = false;
+        std::string detail{};
+        std::string title{};
+        std::vector<const char*> offers{};
+        std::vector<const char*> withholds{};
+        const char* first = "";
     };
     const Row rows[] = {
-        {"a generic Klipper error",
-         nullptr,
-         false,
-         "Error: generic klipper error",
-         false,
-         "",
-         "",
-         {},
-         {},
-         ""},
-        {"an ok line", nullptr, false, "ok", false, "", "", {}, {}, ""},
-        {"!! while paused without a fault",
-         nullptr,
-         true,
-         "!! something unrelated",
-         false,
-         "",
-         "",
-         {},
-         {},
-         ""},
+        {"a generic Klipper error", nullptr, false, "Error: generic klipper error"},
+        {"an ok line", nullptr, false, "ok"},
+        {"!! while paused without a fault", nullptr, true, "!! something unrelated"},
         {"a stale reason while not paused",
          J{{"action", "Idle"},
            {"print_state", "pause_locked"},
            {"reason_for_pause", "Clog detected on gate 0"}},
-         false,
-         "!! Clog detected",
-         false,
-         "",
-         "",
-         {},
-         {},
-         ""},
-        {"an unrelated !! line",
-         nullptr,
-         false,
-         "!! Move out of range: 0.000 400.000 10.000",
-         false,
-         "",
-         "",
-         {},
-         {},
-         ""},
+         false, "!! Clog detected"},
+        {"an unrelated !! line", nullptr, false, "!! Move out of range: 0.000 400.000 10.000"},
+        {"a macro warning", nullptr, false, "!! Warning: heater fault"},
         {"a standalone MMU issue",
          nullptr,
          false,
@@ -3981,6 +3948,43 @@ TEST_CASE("Happy Hare classify_error: which lines it claims, what it says, how t
             for (const auto& a : ev->recovery_actions)
                 if (a.log_tag != row.first && a.log_tag == "hh::recover")
                     CHECK(a.style.empty());
+        }
+    }
+}
+
+TEST_CASE("Happy Hare notices during a print leave recovery to the fault line",
+          "[ams][happy_hare][error-center]") {
+    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> hh;
+    hh->initialize_test_gates(4);
+    struct Notice {
+        const char* line;
+        helix::ErrorSeverity severity;
+        const char* detail;
+    };
+    const Notice notices[] = {
+        {"!! Alert: Automatically heating extruder to gatemap temp (230C)",
+         helix::ErrorSeverity::WARNING, "Automatically heating extruder to gatemap temp (230C)"},
+        {"!! Warning: Klipper reported out of range gcode position (x:1, y:2)! Adjusted to (x:1, "
+         "y:1)",
+         helix::ErrorSeverity::WARNING,
+         "Klipper reported out of range gcode position (x:1, y:2)! Adjusted to (x:1, y:1)"},
+        {"!! Load sequence failed because:", helix::ErrorSeverity::INFO,
+         "Load sequence failed because:"},
+    };
+    hh->test_parse_mmu_state({{"print_state", "pause_locked"}, {"reason_for_pause", "Gate empty"}});
+    for (const auto& notice : notices) {
+        for (const bool paused : {false, true}) {
+            CAPTURE(notice.line, paused);
+            helix::ClassifyContext ctx;
+            ctx.is_printing = true;
+            ctx.is_paused = paused;
+            const auto event = hh->classify_error(notice.line, ctx);
+            REQUIRE(event.has_value());
+            CHECK(event->source == helix::ErrorSource::HAPPY_HARE);
+            CHECK(event->severity == notice.severity);
+            CHECK(event->detail == notice.detail);
+            CHECK_FALSE(event->sticky);
+            CHECK(event->recovery_actions.empty());
         }
     }
 }

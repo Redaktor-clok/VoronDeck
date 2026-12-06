@@ -1871,7 +1871,8 @@ std::vector<std::string> LedController::switchable_ids() const {
 }
 
 std::string LedController::chamber_light() const {
-    return resolve_chamber_light(all_selectable_strips(), first_available_strip());
+    return resolve_chamber_light(all_selectable_strips(), first_available_strip(),
+                                 LedAutoState::instance().strips());
 }
 
 bool chamber_light_on() {
@@ -1941,7 +1942,6 @@ std::vector<LedStripInfo> LedController::all_selectable_strips() const {
 }
 
 std::string LedController::first_available_strip() const {
-    // First native
     if (!native_.strips().empty()) {
         return native_.strips()[0].id;
     }

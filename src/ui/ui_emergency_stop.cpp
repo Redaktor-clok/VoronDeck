@@ -24,6 +24,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
+
 using namespace helix;
 
 namespace {
@@ -68,21 +70,12 @@ const char* recovery_reason_str(RecoveryReason reason) {
     }
 }
 
-/// Is an lv_tick deadline still ahead of now? 0 means unarmed.
-///
-/// One spelling for both windows this class keeps - the suppression deadline and
-/// the restart deadline - because they are the same rule, and two hand-written
-/// copies of it would agree by convention until one of them didn't. Single load,
-/// so a concurrent store cannot change the value between the zero check and the
-/// comparison. lv_tick_elaps(deadline) is (now - deadline) in unsigned
-/// arithmetic, so a deadline still ahead of us reads as a huge number rather
-/// than a negative one - which is what makes this wraparound-safe.
-bool deadline_pending(const std::atomic<uint32_t>& deadline_ms) {
+// A deadline is unarmed at zero. Subtract once using unsigned ticks so this
+// remains valid across wraparound and a concurrent re-arm.
+uint32_t remaining_ms(const std::atomic<uint32_t>& deadline_ms) {
     const uint32_t deadline = deadline_ms.load(std::memory_order_relaxed);
-    if (deadline == 0) {
-        return false;
-    }
-    return lv_tick_elaps(deadline) > (UINT32_MAX / 2);
+    const uint32_t remaining = deadline - lv_tick_get();
+    return deadline != 0 && remaining <= UINT32_MAX / 2 ? remaining : 0;
 }
 
 /// Cadence for re-checking a latched reason that show_recovery_for_main()
@@ -189,6 +182,7 @@ void EmergencyStopOverlay::deinit_subjects() {
     // deinit_all() is about to free. Same reasoning as WiFiManager's
     // cancel_connect_timeout() and InputShaperPanel's cancel_analysis_display().
     cancel_recovery_recheck_timer();
+    klippy_state_reported_.store(false, std::memory_order_relaxed);
 
     // The latch and its retry budget describe the session being torn down.
     // suppress_recovery_until_ deliberately survives: a host change arms the
@@ -273,6 +267,7 @@ void EmergencyStopOverlay::create() {
     // soft-restart after Add Printer — drops the subject's placeholder
     // SHUTDOWN before Moonraker reports the new printer's real state.
     klippy_state_initial_seen_ = false;
+    klippy_state_reported_.store(false, std::memory_order_relaxed);
 
     // The shutdown reason can land after the dialog is built (the shutdown edge
     // and the webhooks frame are separate messages), so a dialog still showing
@@ -309,6 +304,7 @@ void EmergencyStopOverlay::create() {
                 return;
             }
 
+            self->klippy_state_reported_.store(true, std::memory_order_relaxed);
             if (klippy_state == KlippyState::STARTUP) {
                 if (self->restart_in_progress()) {
                     self->restart_saw_startup_.store(true, std::memory_order_relaxed);
@@ -317,7 +313,8 @@ void EmergencyStopOverlay::create() {
                        klippy_state == KlippyState::ERROR) {
                 // A restart that came back up into a fault is over: the user
                 // needs the recovery dialog and the Firmware Restart it offers.
-                if (self->restart_saw_startup_.load(std::memory_order_relaxed)) {
+                if (klippy_state == KlippyState::ERROR ||
+                    self->restart_saw_startup_.load(std::memory_order_relaxed)) {
                     self->end_restart_window();
                 }
                 // Unified recovery path - all suppression checks are in show_recovery_for()
@@ -554,17 +551,9 @@ void EmergencyStopOverlay::dismiss_recovery_dialog() {
 }
 
 void EmergencyStopOverlay::show_recovery_for(RecoveryReason reason) {
-    // Suppression is checked here rather than on the main thread because the
-    // deadline is atomic and a suppressed event should cost nothing — an
-    // intentional restart bursts these, and queueing each one only to drop it
-    // later is waste.
-    if (is_recovery_suppressed()) {
-        spdlog::info("[KlipperRecovery] Suppressing recovery dialog (suppression active)");
-        // Held back, not dropped. Both producers of this dialog fire once on an
-        // edge, so a shutdown that lands inside the window has no second chance
-        // to announce itself - without the latch and the re-check below, an
-        // intentional-restart window that happens to cover a real, permanent
-        // shutdown removes the dialog for good rather than delaying it.
+    if (is_expected_restart()) {
+        // A fault can arrive only once during a restart. Keep it until Klippy
+        // is ready or the last active window ends.
         pending_recovery_reason_.store(static_cast<int>(reason), std::memory_order_relaxed);
         helix::ui::queue_update("EmergencyStopOverlay::show_recovery_for",
                                 []() { instance().arm_recovery_recheck(); });
@@ -661,19 +650,35 @@ EmergencyStopOverlay::~EmergencyStopOverlay() {
     cancel_recovery_recheck_timer();
 }
 
+RecoveryReason EmergencyStopOverlay::reason_for_current_state(RecoveryReason reason) const {
+    // The initial SHUTDOWN subject is a placeholder until the first real update.
+    // DISCONNECTED describes the link and cannot be inferred from Klippy state.
+    if (!printer_state_ || !klippy_state_reported_.load(std::memory_order_relaxed) ||
+        (reason != RecoveryReason::SHUTDOWN && reason != RecoveryReason::ERROR)) {
+        return reason;
+    }
+    auto* subject = printer_state_->network_state().get_klippy_state_subject();
+    switch (static_cast<KlippyState>(lv_subject_get_int(subject))) {
+    case KlippyState::READY:
+        return RecoveryReason::NONE;
+    case KlippyState::SHUTDOWN:
+        return RecoveryReason::SHUTDOWN;
+    case KlippyState::ERROR:
+        return RecoveryReason::ERROR;
+    case KlippyState::STARTUP:
+        return reason;
+    }
+    return reason;
+}
+
 void EmergencyStopOverlay::arm_recovery_recheck() {
-    const uint32_t deadline = suppress_recovery_until_.load(std::memory_order_relaxed);
-    if (deadline == 0) {
+    if (pending_recovery_reason_.load(std::memory_order_relaxed) ==
+        static_cast<int>(RecoveryReason::NONE)) {
         return;
     }
-    // is_recovery_suppressed() already owns the wraparound-safe "is the deadline
-    // still ahead of us" question, so ask it rather than re-deriving the
-    // comparison here and risking the two disagreeing. When it is still ahead,
-    // lv_tick_elaps(deadline) is (now - deadline) in unsigned arithmetic, so
-    // negating it gives the remaining ms; +1 lands the timer strictly past the
-    // deadline rather than exactly on it. When it is already behind us, re-check
-    // on the next tick.
-    const uint32_t delay = is_recovery_suppressed() ? (0u - lv_tick_elaps(deadline)) + 1 : 1;
+    const uint32_t remaining =
+        std::max(remaining_ms(suppress_recovery_until_), remaining_ms(restart_expires_at_));
+    const uint32_t delay = std::min(remaining + 1, kRecoveryRecheckRetryMs);
 
     // A window-driven re-check starts the retry budget over: whatever declined
     // the last one has had a whole suppression window to clear.
@@ -704,22 +709,27 @@ void EmergencyStopOverlay::recovery_recheck_cb(lv_timer_t* /*timer*/) {
     // below can re-arm and overwrite it.
     inst.recovery_recheck_timer_ = nullptr;
 
-    if (inst.is_recovery_suppressed()) {
+    if (inst.is_expected_restart()) {
         // The window was extended while we waited (a chained config write, say).
         // Follow it rather than reporting a shutdown the user is still expecting.
         inst.arm_recovery_recheck();
         return;
     }
 
-    const int pending = inst.pending_recovery_reason_.exchange(
-        static_cast<int>(RecoveryReason::NONE), std::memory_order_relaxed);
+    int pending = inst.pending_recovery_reason_.exchange(static_cast<int>(RecoveryReason::NONE),
+                                                         std::memory_order_relaxed);
     if (pending == static_cast<int>(RecoveryReason::NONE)) {
         // Klipper came back inside the window, or nothing was ever held. The
         // guard against manufacturing a dialog at the end of every restart.
         return;
     }
 
-    spdlog::info("[KlipperRecovery] Suppression window expired with {} still pending",
+    pending = static_cast<int>(inst.reason_for_current_state(static_cast<RecoveryReason>(pending)));
+    if (pending == static_cast<int>(RecoveryReason::NONE)) {
+        return;
+    }
+
+    spdlog::info("[KlipperRecovery] Restart window expired with {} still pending",
                  recovery_reason_str(static_cast<RecoveryReason>(pending)));
     // Already on the main thread: this is an lv_timer callback.
     if (inst.show_recovery_for_main(static_cast<RecoveryReason>(pending))) {
@@ -759,7 +769,7 @@ void EmergencyStopOverlay::suppress_recovery_dialog(uint32_t duration_ms) {
 }
 
 bool EmergencyStopOverlay::is_recovery_suppressed() const {
-    return deadline_pending(suppress_recovery_until_);
+    return remaining_ms(suppress_recovery_until_) != 0;
 }
 
 void EmergencyStopOverlay::begin_restart_window() {
@@ -773,7 +783,7 @@ void EmergencyStopOverlay::begin_restart_window() {
 }
 
 bool EmergencyStopOverlay::restart_in_progress() const {
-    return deadline_pending(restart_expires_at_);
+    return remaining_ms(restart_expires_at_) != 0;
 }
 
 void EmergencyStopOverlay::end_restart_window() {
