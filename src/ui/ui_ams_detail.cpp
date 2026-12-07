@@ -1028,48 +1028,6 @@ void ams_detail_setup_path_canvas(lv_obj_t* canvas, lv_obj_t* slot_grid, int uni
     }
     ui_filament_path_canvas_set_toolhead_sensor(canvas, has_toolhead_sensor);
 
-    // Pass slot_grid reference so draw callback can read actual slot positions
-    // at render time — avoids setup-vs-draw timing mismatches across breakpoints.
-    if (slot_grid) {
-        // Still set slot_width/overlap as fallback for get_slot_x() computed positions
-        lv_obj_t* slot_area = lv_obj_get_parent(slot_grid);
-        lv_obj_update_layout(slot_area);
-        int32_t available_width = lv_obj_get_content_width(slot_area);
-        auto layout = helix::ui::ams_detail_slot_layout(available_width, slot_count);
-        const bool simple = lv_obj_get_child_count(slot_grid) > 0 &&
-                            ui_ams_slot_is_simple(lv_obj_get_child(slot_grid, 0));
-        if (simple)
-            layout = calculate_ams_ring_layout(available_width, slot_count);
-        const bool wrapped = simple && layout.slot_width * slot_count > available_width;
-        // A wrapped spool grid is a list above a separate routing schematic.
-        // Its repeated column coordinates must not collapse different lanes together.
-        ui_filament_path_canvas_set_slot_grid(canvas, wrapped ? nullptr : slot_grid);
-        if (wrapped) {
-            const int32_t pitch = available_width / std::max(1, slot_count);
-            // The canvas keeps a 20px slot width minimum; overlap preserves a narrower pitch.
-            layout = {std::max<int32_t>(20, pitch), std::max<int32_t>(0, 20 - pitch), 0};
-            ui_filament_path_canvas_set_lane_entry(canvas, 0);
-            // Start the separate schematic exactly below the scroll viewport.
-            // Account for the unit card's padding and flex gap instead of adding
-            // another fixed gap that steals the portrait action pane's height.
-            auto* path = lv_obj_get_parent(canvas);
-            lv_obj_remove_local_style_prop(path, LV_STYLE_MARGIN_TOP, LV_PART_MAIN);
-            lv_obj_update_layout(path);
-            lv_area_t viewport_bounds, path_bounds;
-            lv_obj_get_coords(slot_area, &viewport_bounds);
-            lv_obj_get_coords(path, &path_bounds);
-            const int32_t margin = lv_obj_get_style_margin_top(path, LV_PART_MAIN) +
-                                   viewport_bounds.y2 + 1 - path_bounds.y1;
-            lv_obj_set_style_margin_top(path, margin, LV_PART_MAIN);
-        } else {
-            lv_obj_remove_local_style_prop(lv_obj_get_parent(canvas), LV_STYLE_MARGIN_TOP,
-                                           LV_PART_MAIN);
-            helix::ui::ams_detail_sync_lane_entry(canvas, slot_grid);
-        }
-        ui_filament_path_canvas_set_slot_width(canvas, layout.slot_width);
-        ui_filament_path_canvas_set_slot_overlap(canvas, layout.overlap);
-    }
-
     // Map active slot to local index for unit-scoped views
     int active_slot = info.path_active_slot();
     if (unit_index >= 0) {
@@ -1144,6 +1102,8 @@ void ams_detail_setup_path_canvas(lv_obj_t* canvas, lv_obj_t* slot_grid, int uni
         }
         ui_filament_path_canvas_set_extruder_tools(canvas, extruder_tools.data(), slot_count);
     }
+
+    helix::ui::ams_detail_layout_path(canvas, slot_grid);
 
     // Set per-slot filament states (using local indices for unit-scoped views).
     // Every slot is set, empty ones too, so an update that changes nothing

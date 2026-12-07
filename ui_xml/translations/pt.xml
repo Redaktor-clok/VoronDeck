@@ -935,6 +935,7 @@
   <translation tag="Could not reach Spoolman at" pt="Não foi possível alcançar o Spoolman em"/>
   <translation tag="Could not read the printer&apos;s storage" pt="Não foi possível ler o armazenamento da impressora"/>
   <translation tag="Could not read the screw adjustments from the printer" pt="Não foi possível ler os ajustes dos parafusos da impressora"/>
+  <translation tag="Could not read the selected plate&apos;s G-code. Print stopped." pt="Não foi possível ler o G-code da placa selecionada. A impressão foi interrompida."/>
   <translation tag="Could not remove Spoolman: its configuration is not writable from VoronDeck. Remove the [spoolman] section by hand — see the log for details."/>
   <translation tag="Could not remove the job from the queue" pt="Não foi possível remover o trabalho da fila"/>
   <translation tag="Could not reset the printer image tags" pt="Falha ao resetar as marcações da imagem"/>

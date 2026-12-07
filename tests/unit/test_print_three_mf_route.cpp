@@ -14,6 +14,7 @@
 #include "../test_helpers/print_status_panel_test_access.h"
 #include "../test_helpers/printer_state_test_access.h"
 #include "../test_helpers/scoped_env.h"
+#include "../test_helpers/stored_zip.h"
 #include "../test_helpers/update_queue_test_access.h"
 #include "../ui_test_utils.h"
 #include "app_globals.h"
@@ -108,8 +109,7 @@ TEST_CASE_METHOD(ArchiveStart, "a .3mf plate prints as staged G-code that maps b
     CHECK(uploads[0].content == disk_bytes(fixture_dir() + "src/plate.gcode"));
 
     // Klipper is asked for the staged copy, never through the plugin.
-    REQUIRE(printer.api.job_mock().started_prints().size() == 1);
-    CHECK(printer.api.job_mock().started_prints()[0] == staged);
+    CHECK(printer.api.job_mock().started_prints() == std::vector<std::string>{staged});
     CHECK(printer.api.job_mock().modified_prints().empty());
 
     // Neither the archive nor the extracted plate outlives the flow.
@@ -134,34 +134,35 @@ TEST_CASE_METHOD(ArchiveStart, "a .3mf the printer reads natively starts as itse
 
     CHECK(printer.api.transfers_mock().path_uploads().empty());
     CHECK(printer.api.transfers_mock().download_destinations().empty());
-    REQUIRE(printer.api.job_mock().started_prints().size() == 1);
-    CHECK(printer.api.job_mock().started_prints()[0] == kArchive);
+    CHECK(printer.api.job_mock().started_prints() == std::vector<std::string>{kArchive});
 }
 
-TEST_CASE_METHOD(ArchiveStart, "a plate whose checksum fails is not uploaded or started",
+TEST_CASE_METHOD(ArchiveStart, "an extracted plate starts only if it can be read and fits",
                  "[print_preparation][three_mf]") {
-    plant("bad_md5.gcode.3mf");
+    bool allowed = false;
+    SECTION("bad checksum or missing plate 9") {
+        plant(GENERATE("bad_md5.gcode.3mf", "multi_plate.gcode.3mf"));
+    }
+    SECTION("one extruder") {
+        PrinterDiscovery hardware;
+        hardware.parse_fit_limits(nlohmann::json{{"extruder", {{"nozzle_diameter", 0.4}}}});
+        printer.state.set_hardware(hardware);
+        const std::string cmd = GENERATE("M600 ; T1", "N7t1X3", "T1 PURGE=0");
+        allowed = cmd == "M600 ; T1";
+        planted.emplace(kArchive, "", test::stored_zip({{"Metadata/plate_9.gcode", cmd}}));
+    }
     manager.set_archive_plate(kArchive, 9);
     start();
-
-    CHECK(printer.api.transfers_mock().path_uploads().empty());
-    CHECK(printer.api.job_mock().started_prints().empty());
-    CHECK(completed);
-    CHECK_FALSE(succeeded);
-    CHECK_FALSE(printer.state.print_state().has_preparing_job());
+    CHECK(printer.api.transfers_mock().path_uploads().size() == (allowed ? 1 : 0));
+    CHECK(printer.api.job_mock().started_prints().size() == (allowed ? 1 : 0));
+    if (!allowed) {
+        CHECK(completed);
+        CHECK_FALSE(succeeded);
+        CHECK_FALSE(printer.state.print_state().has_preparing_job());
+    }
     const auto& downloads = printer.api.transfers_mock().download_destinations();
     REQUIRE(downloads.size() == 1);
     CHECK_FALSE(std::filesystem::exists(downloads[0]));
-}
-
-TEST_CASE_METHOD(ArchiveStart, "a plate the archive does not hold fails the start",
-                 "[print_preparation][three_mf]") {
-    plant("multi_plate.gcode.3mf");
-    manager.set_archive_plate(kArchive, 9); // plates 2 and 5 only
-    start();
-    CHECK(printer.api.transfers_mock().path_uploads().empty());
-    CHECK(printer.api.job_mock().started_prints().empty());
-    CHECK_FALSE(succeeded);
 }
 
 TEST_CASE_METHOD(ArchiveStart, "the chosen plate of several is the one that prints",
@@ -206,8 +207,8 @@ TEST_CASE_METHOD(ArchiveStart, "a modified .3mf plate starts as itself even with
     REQUIRE(uploads.size() == 1);
     CHECK(gcode::rewritten_archive_plate(uploads[0].dest_path) == 9);
     CHECK(printer.api.job_mock().modified_prints().empty());
-    REQUIRE(printer.api.job_mock().started_prints().size() == 1);
-    CHECK(printer.api.job_mock().started_prints()[0] == uploads[0].dest_path);
+    CHECK(printer.api.job_mock().started_prints() ==
+          std::vector<std::string>{uploads[0].dest_path});
 }
 
 TEST_CASE_METHOD(ArchiveStart, "a plate the printer already converted prints from its output",
@@ -221,8 +222,7 @@ TEST_CASE_METHOD(ArchiveStart, "a plate the printer already converted prints fro
     // Nothing is fetched, extracted or uploaded: the output starts as it is.
     CHECK(printer.api.transfers_mock().download_destinations().empty());
     CHECK(printer.api.transfers_mock().path_uploads().empty());
-    REQUIRE(printer.api.job_mock().started_prints().size() == 1);
-    CHECK(printer.api.job_mock().started_prints()[0] == "Door_plate9.gcode");
+    CHECK(printer.api.job_mock().started_prints() == std::vector<std::string>{"Door_plate9.gcode"});
 }
 
 TEST_CASE_METHOD(ArchiveStart, "staged copies go where the printer's Klipper can print them",
@@ -235,8 +235,8 @@ TEST_CASE_METHOD(ArchiveStart, "staged copies go where the printer's Klipper can
     const auto& uploads = printer.api.transfers_mock().path_uploads();
     REQUIRE(uploads.size() == 1);
     CHECK(uploads[0].dest_path.rfind(root, 0) == 0);
-    REQUIRE(printer.api.job_mock().started_prints().size() == 1);
-    CHECK(printer.api.job_mock().started_prints()[0] == uploads[0].dest_path);
+    CHECK(printer.api.job_mock().started_prints() ==
+          std::vector<std::string>{uploads[0].dest_path});
 }
 
 TEST_CASE_METHOD(ArchiveStart,
@@ -357,8 +357,8 @@ TEST_CASE_METHOD(ArchiveStart, "a reprint of an archive plate extracts it again"
     const auto& uploads = printer.api.transfers_mock().path_uploads();
     REQUIRE(uploads.size() == 1);
     CHECK(gcode::rewritten_archive_plate(uploads[0].dest_path) == 5);
-    REQUIRE(printer.api.job_mock().started_prints().size() == 1);
-    CHECK(printer.api.job_mock().started_prints()[0] == uploads[0].dest_path);
+    CHECK(printer.api.job_mock().started_prints() ==
+          std::vector<std::string>{uploads[0].dest_path});
     CHECK(printer.api.job_mock().started_prints()[0] != kArchive);
 }
 
@@ -376,8 +376,8 @@ TEST_CASE_METHOD(ArchiveStart,
 
     const auto& uploads = printer.api.transfers_mock().path_uploads();
     REQUIRE(uploads.size() == 1);
-    REQUIRE(printer.api.job_mock().started_prints().size() == 1);
-    CHECK(printer.api.job_mock().started_prints()[0] == uploads[0].dest_path);
+    CHECK(printer.api.job_mock().started_prints() ==
+          std::vector<std::string>{uploads[0].dest_path});
     CHECK_FALSE(errored);
 
     SECTION("with nothing to extract it, a plate is refused, never started as the .3mf") {

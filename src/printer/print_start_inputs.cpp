@@ -180,7 +180,10 @@ std::vector<FitLiveNozzle> live_nozzles(const PrinterTemperatureState& temperatu
 } // namespace
 
 std::optional<FitMachine> current_fit_machine() {
-    PrinterState& state = get_printer_state();
+    return current_fit_machine(get_printer_state());
+}
+
+std::optional<FitMachine> current_fit_machine(PrinterState& state) {
     const std::optional<FitMachine>& base = state.get_discovery().fit_machine();
     if (!base) {
         return std::nullopt;

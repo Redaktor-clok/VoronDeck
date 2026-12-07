@@ -64,6 +64,7 @@ translations:
   Invalid profile name: Недопустимое название профиля
   Only custom profiles can be renamed: Переименовать можно только пользовательский профиль
   A profile with this name already exists: Профиль с таким названием уже существует
+  Could not read the selected plate's G-code. Print stopped.: Не удалось прочитать G-code выбранной пластины. Печать остановлена.
   Could not save profile: Не удалось сохранить профиль
   This profile is used by a filament and cannot be renamed: Профиль используется записью пластика — переименование недоступно
   Materials and Profiles: Материалы и профили

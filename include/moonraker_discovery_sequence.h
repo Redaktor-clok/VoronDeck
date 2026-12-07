@@ -223,6 +223,9 @@ class MoonrakerDiscoverySequence {
      */
     void continue_discovery(uint64_t seq);
 
+    void read_printer_info(uint64_t seq, SharedCallback<void()> next, bool retry_on_timeout = true);
+    void apply_printer_info(const json& result);
+
     /**
      * @brief Discover Moonraker-managed power devices (fire-and-forget)
      *
@@ -346,8 +349,8 @@ class MoonrakerDiscoverySequence {
     // Discovery sequence callbacks (stored once in start(), used by chained methods)
     helix::SharedCallback<void()> on_complete_discovery_;
     helix::SharedCallback<void(const std::string&)> on_error_discovery_;
-    uint64_t discovery_generation_{0};
-    uint64_t discovery_sequence_{0}; // Monotonic counter to invalidate prior discoveries
+    std::atomic<uint64_t> discovery_generation_{0};
+    std::atomic<uint64_t> discovery_sequence_{0}; // Invalidate callbacks from earlier passes
 
     // Hardware vectors
     std::vector<std::string> heaters_;

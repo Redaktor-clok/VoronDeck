@@ -935,6 +935,7 @@
   <translation tag="Could not reach Spoolman at" zh="无法连接 Spoolman："/>
   <translation tag="Could not read the printer&apos;s storage" zh="无法读取打印机存储"/>
   <translation tag="Could not read the screw adjustments from the printer" zh="无法从打印机读取螺丝调整数据"/>
+  <translation tag="Could not read the selected plate&apos;s G-code. Print stopped." zh="无法读取所选打印板的 G-code。打印已停止。"/>
   <translation tag="Could not remove Spoolman: its configuration is not writable from VoronDeck. Remove the [spoolman] section by hand — see the log for details."/>
   <translation tag="Could not remove the job from the queue" zh="无法从队列中移除任务"/>
   <translation tag="Could not reset the printer image tags" zh="重置打印机图片标记失败"/>

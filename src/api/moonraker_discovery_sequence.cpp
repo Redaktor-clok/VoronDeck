@@ -776,64 +776,7 @@ void MoonrakerDiscoverySequence::continue_discovery_objects(uint64_t seq) {
                 discover_sensors();
 
                 // Step 3: Get printer information
-                client_.send_jsonrpc("printer.info", {}, [this, seq](const json& printer_response) {
-                    if (is_stale() || !is_current_sequence(seq))
-                        return;
-                    if (printer_response.contains("result")) {
-                        const json& result = printer_response["result"];
-                        auto hostname = result.value("hostname", "unknown");
-                        std::string software_version;
-                        bool kalico = false;
-                        {
-                            std::lock_guard<std::mutex> lock(hardware_mutex_);
-                            reported_hostname_ = hostname;
-                            publish_identity_locked();
-                            hardware_.apply_printer_info(result);
-                            software_version = hardware_.software_version();
-                            kalico = hardware_.is_kalico();
-                        }
-                        const KlippyStatus status = parse_klippy_status(result);
-                        const std::string& state = status.state;
-                        const std::string& state_message = status.state_message;
-
-                        if (kalico) {
-                            spdlog::info("[Moonraker Client] Kalico firmware detected");
-                        }
-
-                        spdlog::debug("[Moonraker Client] Printer hostname: {}", hostname);
-                        spdlog::debug("[Moonraker Client] Klipper software version: {}",
-                                      software_version);
-                        if (!state_message.empty()) {
-                            spdlog::info("[Moonraker Client] Printer state: {}", state_message);
-                        }
-
-                        // Seed klippy state from the printer.info response so
-                        // shutdown/error at startup is recognised before any
-                        // webhooks frame arrives.
-                        //
-                        // SEED only, never override: this RPC's response describes
-                        // the printer as of when Moonraker answered, and discovery
-                        // runs concurrently with live WebSocket traffic. Klipper can
-                        // shut down between the request and the response, and the
-                        // stale answer would then re-enable everything against a
-                        // dead printer.
-                        //
-                        // Moonraker's own "disconnected" seeds SHUTDOWN: Klippy is
-                        // not serving, which is what SHUTDOWN gates on.
-                        const std::optional<KlippyState> seed =
-                            state == "disconnected" ? std::optional(KlippyState::SHUTDOWN)
-                                                    : parse_klippy_state(state);
-                        if (seed == KlippyState::SHUTDOWN || seed == KlippyState::ERROR) {
-                            spdlog::warn("[Moonraker Client] Printer is in {} state at startup",
-                                         state);
-                        } else if (seed == KlippyState::STARTUP) {
-                            spdlog::info("[Moonraker Client] Printer is starting up");
-                        }
-                        if (seed) {
-                            get_printer_state().set_klippy_state_if_unseeded(*seed, state_message);
-                        }
-                    }
-
+                read_printer_info(seq, [this, seq]() {
                     // Step 4: Query configfile for accelerometer detection and macro fan analysis.
                     // Klipper's objects/list only returns objects with get_status() methods.
                     // Accelerometers (adxl345, lis2dw, mpu9250, resonance_tester) don't have

@@ -27,6 +27,7 @@
 #include "operation_registry.h"
 #include "preprint_skip_wrappers.h"
 #include "print_start_collector.h"
+#include "print_start_inputs.h"
 #include "print_start_phase_label.h"
 #include "scope_exit.h"
 #include "storage_report_service.h"
@@ -2180,6 +2181,10 @@ void PrintPreparationManager::rewrite_and_print(RewriteRoute route,
     // under the archive's name, which Klipper does not print.
     if (route.archive_plate > 0) {
         route.use_plugin = false;
+        const auto machine = printer_state_ ? current_fit_machine(*printer_state_) : std::nullopt;
+        if (machine && machine->tool_count_confirmed) {
+            route.archive_tool_count = machine->tool_count;
+        }
     }
     // A route that already names its job keeps it, so a retry of a withdrawn
     // start cannot adopt "no job" and print anyway.
@@ -2542,64 +2547,6 @@ gcode::StagingRoot PrintPreparationManager::staging_root() const {
     return gcode::staging_root_for(printer_state_->plugin_status_state().service_has_helix_plugin(),
                                    printer_state_->plugin_status_state().link_dir(),
                                    printer_state_->profile_state().klipper_hides_dot_dirs());
-}
-
-PrintPreparationManager::RewriteResult
-PrintPreparationManager::rewrite_archive_plate(const RewriteRoute& job) {
-    // HTTP thread. The archive is extracted beside the other scratch copies,
-    // under the prefix GCodeFileModifier::cleanup_temp_files() reaps after a
-    // crash.
-    const auto extract = [&job]() -> std::string {
-        const std::string out =
-            gcode::GCodeFileModifier::generate_temp_path(gcode::get_filename_basename(
-                three_mf::extracted_gcode_name(job.file_path, job.archive_plate, true)));
-        if (out.empty()) {
-            helix::ui::notify_error_tr(TR_NOOP("Could not extract plate {} of {}: {}"),
-                                       job.archive_plate, job.file_path,
-                                       std::string("no temp directory"));
-            return {};
-        }
-        const zip::ZipError err =
-            three_mf::ThreeMfReader::extract_plate(job.local_download_path, job.archive_plate, out);
-        if (err != zip::ZipError::None) {
-            helix::ui::notify_error_tr(TR_NOOP("Could not extract plate {} of {}: {}"),
-                                       job.archive_plate, job.file_path,
-                                       std::string(zip::zip_error_name(err)));
-            return {};
-        }
-        return out;
-    };
-    const helix::ScopeExit drop_archive([&job]() { hfs::remove(job.local_download_path); });
-
-    const std::string extracted = extract();
-    if (extracted.empty()) {
-        return RewriteResult{RewriteResult::Kind::Failed, {}};
-    }
-    spdlog::info("[PrintPreparationManager] Extracted plate {} of {} to {}", job.archive_plate,
-                 job.file_path, extracted);
-
-    // A rewrite that changes nothing consumes its input, and the archive
-    // itself cannot print, so the plate must outlive the rewrite. A hard link
-    // keeps it at no cost in space, so the archive goes now and the disk never
-    // holds both; where links are unavailable the archive stays until the
-    // rewrite has answered, to extract the plate again from.
-    const std::string kept = extracted + ".keep";
-    const bool linked = ::link(extracted.c_str(), kept.c_str()) == 0;
-    if (linked) {
-        hfs::remove(job.local_download_path);
-    }
-    RewriteResult rewritten = job.rewrite(extracted);
-    if (rewritten.kind == RewriteResult::Kind::Unchanged) {
-        if (linked) {
-            return RewriteResult{RewriteResult::Kind::Rewritten, kept};
-        }
-        const std::string again = extract();
-        rewritten = again.empty() ? RewriteResult{RewriteResult::Kind::Failed, {}}
-                                  : RewriteResult{RewriteResult::Kind::Rewritten, again};
-    } else if (linked) {
-        hfs::remove(kept);
-    }
-    return rewritten;
 }
 
 void PrintPreparationManager::print_archive_plate(const std::string& file_path, int plate,

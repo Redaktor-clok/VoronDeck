@@ -1,5 +1,6 @@
 locale: it
 translations:
+  "Could not read the selected plate's G-code. Print stopped.": "Impossibile leggere il G-code del piatto selezionato. Stampa interrotta."
   "Obtaining IP address...": "Acquisizione indirizzo IP…"
   "VoronDeck {} is available ({})": "VoronDeck {} disponibile ({})"
   "Open updates": "Apri aggiornamenti"

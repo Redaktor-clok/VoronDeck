@@ -1,5 +1,6 @@
 locale: de
 translations:
+  "Could not read the selected plate's G-code. Print stopped.": "Der G-Code der ausgewählten Druckplatte konnte nicht gelesen werden. Der Druck wurde gestoppt."
   "Obtaining IP address...": "IP-Adresse wird bezogen…"
   "VoronDeck {} is available ({})": "VoronDeck {} ist verfügbar ({})"
   "Open updates": "Zu Updates"

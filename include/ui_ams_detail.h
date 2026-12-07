@@ -152,6 +152,7 @@ bool ams_detail_error_in_view(const AmsSystemInfo& info, int unit_index);
 /// there. Call after ams_detail_update_tray(); no box leaves the canvas's own
 /// entry row.
 void ams_detail_sync_lane_entry(lv_obj_t* canvas, lv_obj_t* slot_grid);
+void ams_detail_layout_path(lv_obj_t* canvas, lv_obj_t* slot_grid);
 
 /// Slot sizing for the detail view: in a box, spools stand at the tray pitch
 /// (ams_tray_projection.h) instead of spreading across the width.

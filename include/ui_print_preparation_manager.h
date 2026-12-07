@@ -943,6 +943,8 @@ class PrintPreparationManager {
         const char* upload_error = nullptr;   ///< toast format, given the error
         /// The .3mf plate to extract before the rewrite, or 0 for plain G-code.
         int archive_plate = 0;
+        std::optional<int>
+            archive_tool_count; ///< Confirmed tool limit, excluding virtual AMS tools.
         /// The rewrite as the plugin's print_edited edit list, when it can
         /// travel (gcode::to_server_edits).
         std::optional<nlohmann::json> server_edits;

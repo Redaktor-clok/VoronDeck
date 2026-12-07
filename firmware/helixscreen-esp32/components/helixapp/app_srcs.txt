@@ -638,6 +638,7 @@ src/ui/ui_print_exclude_object_manager.cpp
 src/ui/ui_print_light_timelapse.cpp
 src/ui/ui_print_layer_pause.cpp
 src/ui/ui_print_preparation_manager.cpp
+src/ui/ui_print_archive_plate.cpp
 src/ui/ui_print_select_card_view.cpp
 src/ui/ui_print_select_archive.cpp
 src/ui/ui_print_select_detail_view.cpp
@@ -749,6 +750,7 @@ src/ui/grid_edit_page_set.cpp
 src/ui/ui_hsv_picker.cpp
 src/ui/ui_progress_bar.cpp
 src/ui/ui_ams_detail.cpp
+src/ui/ui_ams_path_layout.cpp
 src/system/helix_paths.cpp
 src/printer/filament_slot_override_store.cpp
 src/printer/filament_temperature_source.cpp

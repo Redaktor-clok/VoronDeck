@@ -1,5 +1,6 @@
 locale: ja
 translations:
+  "Could not read the selected plate's G-code. Print stopped.": "選択したプレートのG-codeを読み込めませんでした。印刷を中止しました。"
   "Obtaining IP address...": "IPアドレスを取得中…"
   "VoronDeck {} is available ({})": "VoronDeck {} が利用可能です ({})"
   "Open updates": "更新を開く"

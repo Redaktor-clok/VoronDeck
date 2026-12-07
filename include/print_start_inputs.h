@@ -33,6 +33,7 @@
 namespace helix {
 
 class IMoonrakerAPI;
+class PrinterState;
 
 /// The slicer palette Moonraker's metadata carries: per-tool colors as given,
 /// per-tool materials split from the ';'-separated filament_type.
@@ -96,6 +97,7 @@ void fill_file_context(PrintStartContext& ctx, const FileStartFacts& facts);
 /// nozzles its extruders report live: fit_machine_with_live_nozzles()), or
 /// unset before the printer's config was read.
 [[nodiscard]] std::optional<FitMachine> current_fit_machine();
+[[nodiscard]] std::optional<FitMachine> current_fit_machine(PrinterState& state);
 
 /// The tools @p facts shows the file using: its scanned tools, else the tools
 /// its metadata gives filament weight to. Empty when neither answers; a palette

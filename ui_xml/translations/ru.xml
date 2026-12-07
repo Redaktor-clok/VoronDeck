@@ -977,6 +977,7 @@
   <translation tag="Could not reach Spoolman at" ru="Не удалось связаться со Spoolman по адресу"/>
   <translation tag="Could not read the printer&apos;s storage" ru="Не удалось прочитать хранилище принтера"/>
   <translation tag="Could not read the screw adjustments from the printer" ru="Не удалось получить данные регулировки винтов от принтера"/>
+  <translation tag="Could not read the selected plate&apos;s G-code. Print stopped." ru="Не удалось прочитать G-code выбранной пластины. Печать остановлена."/>
   <translation tag="Could not remove Spoolman: its configuration is not writable from VoronDeck. Remove the [spoolman] section by hand — see the log for details." ru="Не удалось удалить Spoolman: VoronDeck не может изменить его конфигурацию. Удалите раздел [spoolman] вручную — подробности в журнале."/>
   <translation tag="Could not remove the job from the queue" ru="Не удалось удалить задание из очереди"/>
   <translation tag="Could not reset the printer image tags" ru="Не удалось сбросить отметки изображения"/>

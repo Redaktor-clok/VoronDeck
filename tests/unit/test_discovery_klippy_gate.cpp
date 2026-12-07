@@ -58,88 +58,95 @@ class TestDiscoveryClient : public MoonrakerClientMock {
 // Tests
 // ============================================================================
 
-TEST_CASE("Discovery succeeds when Klippy is ready", "[discovery][klippy_gate]") {
+TEST_CASE("Discovery waits for a ready or shut-down Klippy", "[discovery][klippy_gate]") {
+    using State = MoonrakerClientMock::KlippyState;
+    const auto state = GENERATE(State::READY, State::SHUTDOWN, State::STARTUP, State::ERROR);
     LVGLTestFixture fixture;
-
     TestDiscoveryClient client;
+    client.set_klippy_state(state);
+    bool completed = false;
+    std::string error;
+    client.discover_printer_real([&] { completed = true; },
+                                 [&](const std::string& e) { error = e; });
+    const bool ready = state == State::READY || state == State::SHUTDOWN;
+    CHECK(completed == ready);
+    CHECK(error.empty() == ready);
+    if (!ready) {
+        CHECK(error.find(state == State::STARTUP ? "startup" : "error") != std::string::npos);
+    }
+}
+
+namespace {
+class HeldPrinterInfoClient : public TestDiscoveryClient {
+  public:
+    using Success = helix::SharedCallback<void(const json&)>;
+    using Error = helix::SharedCallback<void(const MoonrakerError&)>;
+    struct Request {
+        Success success;
+        Error error;
+    };
+    std::vector<Request> held;
+    uint64_t generation = 1;
+    uint64_t connection_generation() const override {
+        return generation;
+    }
+    using TestDiscoveryClient::send_jsonrpc;
+    helix::RequestId
+    send_jsonrpc(const std::string& method, const json& params, Success success, Error error,
+                 uint32_t timeout, bool silent,
+                 std::optional<helix::rpc_error_policy::CallerIntent> intent) override {
+        if (method == "printer.info") {
+            held.push_back({std::move(success), std::move(error)});
+            return 1;
+        }
+        return TestDiscoveryClient::send_jsonrpc(method, params, std::move(success),
+                                                 std::move(error), timeout, silent, intent);
+    }
+};
+} // namespace
+
+TEST_CASE("Discovery survives a missing printer.info reply", "[discovery][printer_info_retry]") {
+    LVGLTestFixture fixture;
+    HeldPrinterInfoClient client;
     client.set_klippy_state(MoonrakerClientMock::KlippyState::READY);
-
-    bool completed = false;
-    bool errored = false;
-    std::string error_reason;
-
-    client.discover_printer_real([&completed]() { completed = true; },
-                                 [&errored, &error_reason](const std::string& reason) {
-                                     errored = true;
-                                     error_reason = reason;
-                                 });
-
-    REQUIRE(completed);
-    REQUIRE_FALSE(errored);
+    int completed = 0;
+    auto start = [&] {
+        client.discover_printer_real([&] { ++completed; }, [](auto&) { FAIL("Discovery failed"); });
+    };
+    const auto timeout = MoonrakerError::timeout("printer.info", 30000);
+    start();
+    REQUIRE(client.held.size() == 1);
+    auto first = client.held.front();
+    int expected_completions = 1;
+    SECTION("a changed socket generation drops the old reply and timeout") {
+        ++client.generation;
+        first.success({{"result", {{"state", "ready"}}}});
+        first.error(timeout);
+        CHECK(client.held.size() == 1);
+        expected_completions = 0;
+    }
+    SECTION("a fresh discovery invalidates both callbacks on the same connection") {
+        start();
+        REQUIRE(client.held.size() == 2);
+        first.success({{"result", {{"state", "ready"}}}});
+        first.error(timeout);
+        CHECK(client.held.size() == 2);
+        CHECK(completed == 0);
+        client.held.back().success({{"result", {{"state", "ready"}}}});
+    }
+    SECTION("one timeout retries only the metadata request") {
+        first.error(timeout);
+        REQUIRE(client.held.size() == 2);
+        client.held.back().success({{"result", {{"state", "ready"}}}});
+    }
+    SECTION("a second timeout continues without the metadata") {
+        first.error(timeout);
+        REQUIRE(client.held.size() == 2);
+        client.held.back().error(timeout);
+        CHECK(client.held.size() == 2);
+    }
+    CHECK(completed == expected_completions);
 }
-
-TEST_CASE("Discovery aborts when Klippy in STARTUP state", "[discovery][klippy_gate]") {
-    LVGLTestFixture fixture;
-
-    TestDiscoveryClient client;
-    client.set_klippy_state(MoonrakerClientMock::KlippyState::STARTUP);
-
-    bool completed = false;
-    bool errored = false;
-    std::string error_reason;
-
-    client.discover_printer_real([&completed]() { completed = true; },
-                                 [&errored, &error_reason](const std::string& reason) {
-                                     errored = true;
-                                     error_reason = reason;
-                                 });
-
-    REQUIRE_FALSE(completed);
-    REQUIRE(errored);
-    REQUIRE(error_reason.find("startup") != std::string::npos);
-}
-
-TEST_CASE("Discovery aborts when Klippy in ERROR state", "[discovery][klippy_gate]") {
-    LVGLTestFixture fixture;
-
-    TestDiscoveryClient client;
-    client.set_klippy_state(MoonrakerClientMock::KlippyState::ERROR);
-
-    bool completed = false;
-    bool errored = false;
-    std::string error_reason;
-
-    client.discover_printer_real([&completed]() { completed = true; },
-                                 [&errored, &error_reason](const std::string& reason) {
-                                     errored = true;
-                                     error_reason = reason;
-                                 });
-
-    REQUIRE_FALSE(completed);
-    REQUIRE(errored);
-    REQUIRE(error_reason.find("error") != std::string::npos);
-}
-
-TEST_CASE("Discovery succeeds when Klippy in SHUTDOWN state", "[discovery][klippy_gate]") {
-    LVGLTestFixture fixture;
-
-    TestDiscoveryClient client;
-    client.set_klippy_state(MoonrakerClientMock::KlippyState::SHUTDOWN);
-
-    bool completed = false;
-    bool errored = false;
-    std::string error_reason;
-
-    client.discover_printer_real([&completed]() { completed = true; },
-                                 [&errored, &error_reason](const std::string& reason) {
-                                     errored = true;
-                                     error_reason = reason;
-                                 });
-
-    REQUIRE(completed);
-    REQUIRE_FALSE(errored);
-}
-
 TEST_CASE("Discovery onto a shut-down Klippy seeds the reason with the state",
           "[discovery][klippy_gate]") {
     LVGLTestFixture fixture;
@@ -169,24 +176,12 @@ TEST_CASE("Discovery does not call printer.objects.list when Klippy not ready",
     TestDiscoveryClient client;
     client.set_klippy_state(MoonrakerClientMock::KlippyState::STARTUP);
 
-    // Track whether printer.objects.list was called by counting send_jsonrpc calls
-    // The mock handler dispatch already tracks this implicitly - if Klippy is STARTUP
-    // and the gate works, printer.objects.list should never be called.
-    // We verify this by checking that the error callback fires with a Klippy-related
-    // message (not a "Method not found" from printer.objects.list failing).
-    bool errored = false;
     std::string error_reason;
 
     client.discover_printer_real(
         []() { FAIL("Discovery should not succeed when Klippy is in STARTUP"); },
-        [&errored, &error_reason](const std::string& reason) {
-            errored = true;
-            error_reason = reason;
-        });
+        [&](const std::string& reason) { error_reason = reason; });
 
-    REQUIRE(errored);
-    // The error should mention "Klippy not ready" (from the gate),
-    // NOT "Method not found" (from printer.objects.list failing)
     REQUIRE(error_reason.find("Klippy not ready") != std::string::npos);
     REQUIRE(error_reason.find("Method not found") == std::string::npos);
 }
