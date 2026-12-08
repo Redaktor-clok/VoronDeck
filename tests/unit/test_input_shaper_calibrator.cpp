@@ -385,6 +385,7 @@ TEST_CASE_METHOD(InputShaperCalibratorTestFixture,
 
     // Homing lands, the noise measurement runs, and the calibrator releases.
     release_homing();
+    helix::ui::UpdateQueue::instance().drain();
 
     REQUIRE(accel_check_complete_);
     REQUIRE_FALSE(error_received_);
@@ -396,41 +397,37 @@ TEST_CASE_METHOD(InputShaperCalibratorTestFixture,
                  "[calibrator][input_shaper][accel][edge_case]") {
     // Runs the whole measurement chain with nowhere to report it.
     REQUIRE_NOTHROW(calibrator_.check_accelerometer(nullptr, nullptr));
+    helix::ui::UpdateQueue::instance().drain();
     REQUIRE(calibrator_.get_state() == InputShaperCalibrator::State::IDLE);
     // The measurement still landed in the results container.
     REQUIRE(calibrator_.get_results().noise_level > 0.0f);
 }
 
-TEST_CASE_METHOD(InputShaperCalibratorTestFixture,
-                 "check_accelerometer stores noise level in results",
-                 "[calibrator][input_shaper][accel]") {
-    calibrator_.check_accelerometer([this](float noise) { on_accel_check(noise); },
-                                    [this](const std::string& err) { on_error(err); });
-
-    REQUIRE(accel_check_complete_);
-    REQUIRE_FALSE(error_received_);
-
-    // The mock reports 12.345678 (x), 15.678901 (y); NoiseCheckCollector reports
-    // max(x, y) as the overall level (src/api/moonraker_advanced_api.cpp:1530).
-    CHECK(captured_noise_level_ == Catch::Approx(15.678901f).margin(0.001f));
-    // ...and the calibrator stores exactly what it reported
-    // (src/calibration/input_shaper_calibrator.cpp:120).
-    CHECK(calibrator_.get_results().noise_level == Catch::Approx(captured_noise_level_));
-}
-
-TEST_CASE_METHOD(InputShaperCalibratorTestFixture,
-                 "check_accelerometer surfaces a missing accelerometer as an error",
-                 "[calibrator][input_shaper][accel][error]") {
-    mock_client_.set_accelerometer_available(false);
-
-    calibrator_.check_accelerometer([this](float noise) { on_accel_check(noise); },
-                                    [this](const std::string& err) { on_error(err); });
-
-    REQUIRE(error_received_);
+TEST_CASE_METHOD(InputShaperCalibratorTestFixture, "noise checks deliver only to a live calibrator",
+                 "[calibrator][input_shaper][accel][lifetime]") {
+    const bool present = GENERATE(true, false);
+    const bool close_panel = GENERATE(false, true);
+    mock_client_.set_accelerometer_available(present);
+    auto panel = std::make_unique<InputShaperCalibrator>(api_.get());
+    panel->check_accelerometer([this](float noise) { on_accel_check(noise); },
+                               [this](const std::string& err) { on_error(err); });
     REQUIRE_FALSE(accel_check_complete_);
-    CHECK(captured_error_.find("adxl345") != std::string::npos);
-    // Error unwinds the state machine (input_shaper_calibrator.cpp:132).
-    CHECK(calibrator_.get_state() == InputShaperCalibrator::State::IDLE);
+    REQUIRE_FALSE(error_received_);
+    if (close_panel) {
+        panel.reset();
+    }
+    helix::ui::UpdateQueue::instance().drain();
+    CHECK(accel_check_complete_.load() == (present && !close_panel));
+    CHECK(error_received_.load() == (!present && !close_panel));
+    if (panel) {
+        CHECK(panel->get_state() == InputShaperCalibrator::State::IDLE);
+        if (present) {
+            CHECK(captured_noise_level_ == Catch::Approx(15.678901f).margin(0.001f));
+            CHECK(panel->get_results().noise_level == Catch::Approx(captured_noise_level_));
+        } else {
+            CHECK(captured_error_.find("adxl345") != std::string::npos);
+        }
+    }
 }
 
 // ============================================================================
@@ -483,6 +480,7 @@ TEST_CASE_METHOD(InputShaperCalibratorTestFixture, "run_calibration rejects an a
 
     REQUIRE(error_received_);
     CHECK(captured_error_.find("Invalid axis") != std::string::npos);
+    CHECK(captured_error_.find(axis) != std::string::npos);
     CHECK(captured_error_.find("must be X or Y") != std::string::npos);
     CHECK_FALSE(result_received_);
     CHECK(calibrator_.get_state() == InputShaperCalibrator::State::IDLE);
@@ -538,6 +536,19 @@ TEST_CASE_METHOD(InputShaperCalibratorTestFixture,
     CHECK(results.is_complete());
     // Both axes present promotes the machine to READY (calibrator.cpp:216).
     CHECK(calibrator_.get_state() == InputShaperCalibrator::State::READY);
+}
+
+TEST_CASE_METHOD(InputShaperCalibratorTestFixture, "closing the panel during a resonance sweep",
+                 "[calibrator][input_shaper][calibration][lifetime]") {
+    auto panel = std::make_unique<InputShaperCalibrator>(api_.get());
+    panel->run_calibration(
+        'X', [this](int pct, ShaperCalibrationPhase ph, float hz) { on_progress(pct, ph, hz); },
+        [this](const InputShaperResult& r) { on_result(r); },
+        [this](const std::string& err) { on_error(err); });
+    REQUIRE(pump_until([this] { return !progress_updates_.empty(); }));
+    REQUIRE_FALSE(result_received_);
+    panel.reset();
+    CHECK_FALSE(pump_until([this] { return result_received_.load() || error_received_.load(); }));
 }
 
 TEST_CASE_METHOD(InputShaperCalibratorTestFixture, "cannot start calibration while already running",
@@ -761,19 +772,6 @@ TEST_CASE_METHOD(InputShaperCalibratorTestFixture, "apply_settings accepts a ver
 // Error Handling Tests
 // ============================================================================
 
-TEST_CASE_METHOD(InputShaperCalibratorTestFixture, "error callback receives meaningful message",
-                 "[calibrator][input_shaper][error]") {
-    calibrator_.run_calibration(
-        'Z', // Invalid
-        nullptr, [this](const InputShaperResult& r) { on_result(r); },
-        [this](const std::string& err) { on_error(err); });
-
-    REQUIRE(error_received_);
-    CHECK_FALSE(captured_error_.empty());
-    // The rejected axis is named, so the message is actionable.
-    CHECK(captured_error_.find('Z') != std::string::npos);
-}
-
 TEST_CASE_METHOD(InputShaperCalibratorTestFixture, "state returns to IDLE on error",
                  "[calibrator][input_shaper][error][state]") {
     // Reach a live TESTING_X first — asserting IDLE from IDLE proves nothing.
@@ -843,6 +841,7 @@ TEST_CASE_METHOD(InputShaperCalibratorTestFixture, "Full calibration workflow sc
     // driven end-to-end through the mock printer.
     calibrator_.check_accelerometer([this](float noise) { on_accel_check(noise); },
                                     [this](const std::string& err) { on_error(err); });
+    helix::ui::UpdateQueue::instance().drain();
     REQUIRE(accel_check_complete_);
     REQUIRE_FALSE(error_received_);
     CHECK(captured_noise_level_ > 0.0f);
