@@ -301,7 +301,8 @@ void BeltTensionCalibrator::confirm_motion_finished(std::function<void()> on_idl
                             spdlog::warn("[BeltTension] Could not confirm motion finished: {}",
                                          error.message);
                         }),
-        IAdvancedAPI::kShaperTimeoutMs, /*silent=*/true);
+        IAdvancedAPI::kShaperTimeoutMs, /*silent=*/false, /*on_queued=*/nullptr,
+        /*caller_surfaces_errors=*/false);
 }
 
 void BeltTensionCalibrator::emergency_abort() {
