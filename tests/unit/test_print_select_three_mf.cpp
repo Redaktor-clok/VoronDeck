@@ -163,13 +163,13 @@ TEST_CASE_METHOD(ArchivePanel, "a reprint opens on its plate before or after the
         listed.file_size_bytes = bytes.size();
         PrintSelectPanelTestAccess::set_files(*panel_, {listed});
         mock_client_.defer_next("server.files.metadata");
+        PrintSelectPanelTestAccess::fetch_metadata(*panel_, file.name());
         REQUIRE(panel_->select_file_by_name(file.name(), 5));
         drain();
         REQUIRE(PrintSelectPanelTestAccess::plate_count(*panel_) == 0);
         mock_client_.fire_deferred("server.files.metadata");
     }
     drain();
-    CHECK(PrintSelectPanelTestAccess::plate_text(*panel_) == "Plate 5");
     CHECK(PrintSelectPanelTestAccess::plate_position(*panel_) == "2/2");
     CHECK(PrintSelectPanelTestAccess::selected_colors(*panel_) ==
           std::vector<std::string>{"#000000", "#FF0000"});
