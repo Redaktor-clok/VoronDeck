@@ -422,6 +422,9 @@ class PrintSelectPanel : public PanelBase {
     /// mapping card and the start, its render, and its stats in the detail view.
     void show_archive_plate(size_t i, int plate_index);
 
+    /// Refresh the selected plate after opening, stepping, or a late archive read.
+    void sync_archive_palette(const PrintFileData& file);
+
     /// Publishes the selected file's plate stepper: its plate count and label.
     void update_plate_stepper();
 

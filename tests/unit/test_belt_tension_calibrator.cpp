@@ -272,21 +272,16 @@ TEST_CASE("calculate_similarity between curves", "[belt_tension][similarity]") {
 // 5. State Machine - BeltTensionCalibrator
 // ============================================================================
 
-TEST_CASE("BeltTensionCalibrator initial state", "[belt_tension][calibrator]") {
+TEST_CASE("idle belt calibrator can be reset or cancelled repeatedly",
+          "[belt_tension][calibrator][edge_case]") {
     BeltTensionCalibrator cal;
+    const auto stop = GENERATE(&BeltTensionCalibrator::reset, &BeltTensionCalibrator::cancel);
     CHECK(cal.get_state() == BeltTensionCalibrator::State::IDLE);
-}
-
-TEST_CASE("BeltTensionCalibrator reset returns to IDLE", "[belt_tension][calibrator]") {
-    BeltTensionCalibrator cal;
-    cal.reset();
-    CHECK(cal.get_state() == BeltTensionCalibrator::State::IDLE);
-}
-
-TEST_CASE("BeltTensionCalibrator cancel returns to IDLE", "[belt_tension][calibrator]") {
-    BeltTensionCalibrator cal;
-    cal.cancel();
-    CHECK(cal.get_state() == BeltTensionCalibrator::State::IDLE);
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE_NOTHROW((cal.*stop)());
+        CHECK(cal.get_state() == BeltTensionCalibrator::State::IDLE);
+        CHECK_FALSE(cal.awaiting_motion());
+    }
 }
 
 TEST_CASE("BeltTensionCalibrator detect_hardware without API calls error",
@@ -310,24 +305,6 @@ TEST_CASE("BeltTensionCalibrator detect_hardware with null callbacks does not cr
           "[belt_tension][calibrator][edge_case]") {
     BeltTensionCalibrator cal;
     REQUIRE_NOTHROW(cal.detect_hardware(nullptr, nullptr));
-}
-
-TEST_CASE("BeltTensionCalibrator multiple resets are safe",
-          "[belt_tension][calibrator][edge_case]") {
-    BeltTensionCalibrator cal;
-    REQUIRE_NOTHROW(cal.reset());
-    REQUIRE_NOTHROW(cal.reset());
-    REQUIRE_NOTHROW(cal.reset());
-    CHECK(cal.get_state() == BeltTensionCalibrator::State::IDLE);
-}
-
-TEST_CASE("BeltTensionCalibrator multiple cancels are safe",
-          "[belt_tension][calibrator][edge_case]") {
-    BeltTensionCalibrator cal;
-    REQUIRE_NOTHROW(cal.cancel());
-    REQUIRE_NOTHROW(cal.cancel());
-    REQUIRE_NOTHROW(cal.cancel());
-    CHECK(cal.get_state() == BeltTensionCalibrator::State::IDLE);
 }
 
 TEST_CASE("BeltTensionCalibrator get_hardware returns default values",
@@ -530,6 +507,17 @@ TEST_CASE_METHOD(BeltCalibratorFixture, "cancel while homing never starts the sw
     CHECK(homed); // the homing path really ran
     CHECK_FALSE(swept);
     CHECK_FALSE(called);
+    REQUIRE(calibrator_->awaiting_motion());
+    std::atomic<bool> idle{false};
+    mock_client_.defer_next("printer.gcode.script");
+    calibrator_->confirm_motion_finished([&]() { idle = true; });
+    mock_client_.fire_deferred_error("printer.gcode.script", MoonrakerError::timeout("M400", 1000));
+    helix::ui::UpdateQueueTestAccess::drain_all(helix::ui::UpdateQueue::instance());
+    CHECK_FALSE(idle.load());
+    REQUIRE(calibrator_->awaiting_motion());
+    calibrator_->confirm_motion_finished([&]() { idle = true; });
+    REQUIRE(pump_until(idle));
+    CHECK_FALSE(calibrator_->awaiting_motion());
 }
 
 TEST_CASE_METHOD(BeltCalibratorFixture, "cancel silences the run's callbacks",

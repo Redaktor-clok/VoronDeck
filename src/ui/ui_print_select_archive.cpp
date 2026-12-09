@@ -81,7 +81,11 @@ void PrintSelectPanel::load_archive(size_t i, const std::string& filename, bool 
                     }
                     fill_missing_from_archive(i);
                 }
-                if (filename == selected_filename_buffer_) {
+                if (filename == selected_filename_buffer_ && i < file_list_.size() &&
+                    file_list_[i].filename == filename) {
+                    // Applying metadata publishes LVGL subjects synchronously. Recheck the
+                    // selection before handing the result to the currently open detail view.
+                    sync_archive_palette(file_list_[i]);
                     update_plate_stepper();
                 }
             });
@@ -198,14 +202,27 @@ void PrintSelectPanel::show_archive_plate(size_t i, int plate_index) {
     }
     file.filament_colors = plate_meta.filament_colors;
     file.filament_type = file.filament_types.empty() ? "" : file.filament_types.front();
+    sync_archive_palette(file);
+    fetch_archive_thumbnail(i);
+    show_file_in_detail(file);
+}
+
+void PrintSelectPanel::sync_archive_palette(const PrintFileData& file) {
     selected_filament_type_ = file.filament_type;
     selected_filament_colors_ = file.filament_colors;
     selected_filament_materials_ = file.filament_types;
-    if (detail_view_) {
-        detail_view_->set_file_palette(file.filament_colors, file.filament_types);
+    if (!detail_view_ || !detail_view_open_) {
+        return;
     }
-    fetch_archive_thumbnail(i);
-    show_file_in_detail(file);
+    std::set<int> tools;
+    if (file.archive_extract) {
+        if (const auto* plate = three_mf::find_plate(*file.archive, file.archive_plate)) {
+            for (const auto& filament : plate->info.filaments) {
+                tools.insert(std::max(filament.id, 1) - 1);
+            }
+        }
+    }
+    detail_view_->set_file_palette(file.filament_colors, file.filament_types, std::move(tools));
 }
 
 void PrintSelectPanel::update_plate_stepper() {

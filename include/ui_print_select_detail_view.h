@@ -345,7 +345,8 @@ class PrintSelectDetailView : public OverlayBase {
     /// Replaces the shown file's slicer palette: a .3mf's plates each use
     /// their own filaments, and stepping to another plate swaps them.
     void set_file_palette(const std::vector<std::string>& filament_colors,
-                          const std::vector<std::string>& filament_materials);
+                          const std::vector<std::string>& filament_materials,
+                          std::set<int> plate_tools);
 
     /// Toggle the preview between slicer-intended colors (true) and actual loaded
     /// AMS slot colors (false). Session-local; the panel's toggle callback calls
@@ -376,7 +377,7 @@ class PrintSelectDetailView : public OverlayBase {
      * which never becomes true on 2D-only platforms and would hang the print.
      */
     [[nodiscard]] bool is_preflight_ready() const {
-        return gcode_loaded_ || headless_scan_done_;
+        return gcode_loaded_ || headless_scan_done_ || !archive_plate_tools_.empty();
     }
 
     /**
@@ -930,6 +931,7 @@ class PrintSelectDetailView : public OverlayBase {
     // recompute_preflight() so the gate has a fresh result even when the viewer
     // never parsed. See kick_off_headless_tools_scan().
     std::optional<std::set<int>> headless_tools_used_; // result of the streaming scan
+    std::set<int> archive_plate_tools_;                // slice_info for the selected 3MF plate
 
     /// Per-tool grams from the G-code footer's `filament used [g]` line, when a
     /// footer read answered. Slot-aligned with tool index; empty when the scan

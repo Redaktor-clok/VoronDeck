@@ -459,6 +459,9 @@ std::optional<GCodeObject> parse_exclude_object_define(std::string_view line);
 /// A name defined twice keeps its first position and its last geometry.
 std::vector<GCodeObject> collect_exclude_object_defines(std::string_view content);
 
+/// Read a slicer's standalone ;Z: comment following a layer marker.
+std::optional<float> named_layer_height(std::string_view line);
+
 /**
  * @brief Streaming G-code parser
  *
@@ -761,7 +764,7 @@ class GCodeParser {
      * @brief Start new layer at given Z height
      * @param z Z coordinate
      */
-    void start_new_layer(float z);
+    void start_new_layer(float z, bool explicit_marker = false);
 
     /**
      * @brief When auxiliary extrusion is all the extrusion the parse holds,
@@ -838,6 +841,7 @@ class GCodeParser {
     size_t lines_parsed_{0};           ///< Line counter
     bool use_layer_markers_{false};    ///< True if ;LAYER_CHANGE markers found
     bool pending_layer_marker_{false}; ///< Layer change marker seen, layer not yet started
+    std::optional<float> pending_layer_height_;
 
     // Warning counters (logged as summary in finalize() instead of per-segment)
     size_t out_of_range_width_count_{

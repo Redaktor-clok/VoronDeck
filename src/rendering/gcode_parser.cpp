@@ -166,6 +166,22 @@ GCodeParser::GCodeParser() {
     reset();
 }
 
+std::optional<float> named_layer_height(std::string_view line) {
+    line = helix::text_io::trim(line);
+    if (line.empty() || line.front() != ';') {
+        return std::nullopt;
+    }
+    line = helix::text_io::trim(line.substr(1));
+    if (line.substr(0, 2) != "Z:") {
+        return std::nullopt;
+    }
+    auto height = helix::text_io::parse_leading<float>(helix::text_io::trim(line.substr(2)));
+    if (!height || !std::isfinite(*height) || *height < 0.0f) {
+        return std::nullopt;
+    }
+    return height;
+}
+
 void GCodeParser::reset() {
     current_position_ = glm::vec3(0.0f, 0.0f, 0.0f);
     current_e_ = 0.0f;
@@ -184,6 +200,9 @@ void GCodeParser::reset() {
     objects_.clear();
     global_bounds_ = AABB();
     lines_parsed_ = 0;
+    use_layer_markers_ = false;
+    pending_layer_marker_ = false;
+    pending_layer_height_.reset();
     out_of_range_width_count_ = 0;
     // Running counter, so it must clear with layers_ above: finalize() re-sums
     // total_segments from the (now empty) layers, and a surviving drawable
@@ -356,21 +375,14 @@ bool GCodeParser::parse_movement_command(std::string_view line) {
         new_position.z = is_absolute_positioning_ ? value : current_position_.z + value;
         has_movement = true;
 
-        // Layer change detection:
-        // If we have LAYER_CHANGE markers, only start a new layer when we see one
-        // Otherwise fall back to Z-based detection (for older G-code without markers)
-        if (std::abs(new_position.z - current_position_.z) > 0.001f) {
-            if (use_layer_markers_) {
-                // Layer marker mode: only start layer if marker was seen
-                if (pending_layer_marker_) {
-                    start_new_layer(new_position.z);
-                    pending_layer_marker_ = false;
-                }
-                // Otherwise ignore Z movement (it's a z-hop or adjustment)
-            } else {
-                // Legacy mode: every Z change is a new layer
-                start_new_layer(new_position.z);
-            }
+        if (pending_layer_marker_) {
+            // A vase can start its next revolution at the previous move's Z.
+            start_new_layer(
+                std::max(new_position.z, pending_layer_height_.value_or(new_position.z)), true);
+            pending_layer_marker_ = false;
+            pending_layer_height_.reset();
+        } else if (!use_layer_markers_ && std::abs(new_position.z - current_position_.z) > 0.001f) {
+            start_new_layer(new_position.z);
         }
     }
 
@@ -712,6 +724,13 @@ void GCodeParser::parse_metadata_comment(const std::string& line) {
     }
     std::string_view trimmed_content = after_semi.substr(ws_start);
 
+    if (pending_layer_marker_ && trimmed_content.substr(0, 2) == "Z:") {
+        if (auto height = named_layer_height(line_sv)) {
+            pending_layer_height_ = height;
+        }
+        return;
+    }
+
     // Quick uppercase check for LAYER markers without allocating a string
     // LAYER_CHANGE starts with 'L'/'l', LAYER: also starts with 'L'/'l'
     if (!trimmed_content.empty() && (trimmed_content[0] == 'L' || trimmed_content[0] == 'l')) {
@@ -721,6 +740,7 @@ void GCodeParser::parse_metadata_comment(const std::string& line) {
         if (content_upper.find("LAYER_CHANGE") == 0 || content_upper.find("LAYER:") == 0) {
             use_layer_markers_ = true;
             pending_layer_marker_ = true;
+            pending_layer_height_.reset();
             spdlog::trace("[GCode Parser] Layer marker detected: '{}' (use_markers={}, pending={})",
                           line, use_layer_markers_, pending_layer_marker_);
             return;
@@ -1187,9 +1207,8 @@ void GCodeParser::add_segment(const glm::vec3& start, const glm::vec3& end, bool
     }
 }
 
-void GCodeParser::start_new_layer(float z) {
-    // Don't create duplicate layers at same Z
-    if (!layers_.empty() && std::abs(layers_.back().z_height - z) < 0.001f) {
+void GCodeParser::start_new_layer(float z, bool explicit_marker) {
+    if (!explicit_marker && !layers_.empty() && std::abs(layers_.back().z_height - z) < 0.001f) {
         return;
     }
 

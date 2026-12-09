@@ -52,8 +52,6 @@ using app_constants::update::config_backup_fallback;
 using app_constants::update::config_backup_primary;
 using app_constants::update::env_backup_fallback;
 using app_constants::update::env_backup_primary;
-using app_constants::update::legacy_config_backup_fallback;
-using app_constants::update::legacy_config_backup_primary;
 
 Config* Config::instance{NULL};
 
@@ -612,41 +610,6 @@ using helix::config_backup::restore_from_backup;
 using helix::config_backup::write_backup_file;
 using helix::config_backup::write_rolling_backup;
 
-/// Whether the rolling-backup tiers apply to this run.
-///
-/// The backup tiers (/var/lib/helixscreen/, $HOME/.helixscreen/) belong to the
-/// REAL printer config.  Test mode declares its own config — config/settings-test.json
-/// — and must stay there, so the production tiers are off-limits in both
-/// directions: reading them would restore a stale real config over a missing
-/// test config, and writing them would clobber the user's rolling backup with
-/// test data.  A missing test config falls back to normal defaults instead.
-static bool backups_enabled() {
-#if !defined(HELIX_SPLASH_ONLY) && !defined(HELIX_WATCHDOG)
-    auto* rt = get_runtime_config();
-    if (rt && rt->is_test_mode())
-        return false;
-#endif
-    return true;
-}
-
-/// Backup search paths in priority order (primary, fallback, legacy primary, legacy fallback).
-/// Used by restore_from_backup() and find_backup() calls throughout init().
-/// Empty in test mode — see backups_enabled().
-static std::vector<std::string> config_backup_search_paths() {
-    if (!backups_enabled())
-        return {};
-    return {config_backup_primary(), config_backup_fallback(), legacy_config_backup_primary(),
-            legacy_config_backup_fallback()};
-}
-
-/// Env-file backup search paths in priority order (primary, fallback).
-/// Empty in test mode — see backups_enabled().
-static std::vector<std::string> env_backup_search_paths() {
-    if (!backups_enabled())
-        return {};
-    return {env_backup_primary(), env_backup_fallback()};
-}
-
 /// Shared recovery for a document Config::init() could not use as-is (either
 /// a JSON parse failure or a present-but-unreadable file): preserve it for
 /// diagnosis, try the backup chain, and fall back to defaults if nothing
@@ -658,7 +621,7 @@ static void recover_config_from_backup_or_defaults(json& data, ConfigStorage& st
     storage.preserve_corrupt();
 
     // Try restoring from backup before falling back to defaults
-    std::string backup_src = find_backup(config_backup_search_paths());
+    std::string backup_src = find_backup(config_backup::config_search_paths());
 
     bool restored = false;
     if (!backup_src.empty()) {
@@ -779,13 +742,13 @@ void Config::init(const std::string& config_path) {
         // Recovery: restore config from rolling backups if missing.
         // Backups are maintained by Config::save() and survive Moonraker's
         // shutil.rmtree() wipe of the install directory.
-        restore_from_backup(path, "Config", config_backup_search_paths());
+        restore_from_backup(path, "Config", config_backup::config_search_paths());
     }
 
     // Restore helixscreen.env independently — it can be lost even if config survived
     {
         std::string env_path = hfs::join_path(hfs::parent_path(path), "helixscreen.env");
-        restore_from_backup(env_path, "helixscreen.env", env_backup_search_paths());
+        restore_from_backup(env_path, "helixscreen.env", config_backup::env_search_paths());
     }
 
     ensure_storage();
@@ -866,8 +829,9 @@ void Config::init(const std::string& config_path) {
                     hfs::remove(fresh_marker);
                 }
 
-                std::string backup_src =
-                    installer_kept_it ? std::string{} : find_backup(config_backup_search_paths());
+                std::string backup_src = installer_kept_it
+                                             ? std::string{}
+                                             : find_backup(config_backup::config_search_paths());
                 if (!backup_src.empty()) {
                     auto backup_data =
                         json::parse(tio::read_file(backup_src).value_or(""), nullptr, false);
@@ -1170,12 +1134,12 @@ void Config::init(const std::string& config_path) {
     // the user never explicitly saves settings.  Skip when the loaded config is
     // a tarball default (wizard not yet completed, no real user data) to avoid
     // poisoning the backup with preset defaults that would break future recovery.
-    if (backups_enabled() && !is_wizard_required()) {
+    if (config_backup::writes_backups() && !is_wizard_required()) {
         write_rolling_backup(path, config_backup_primary(), config_backup_fallback());
     }
 
     // Back up helixscreen.env outside install dir (env only changes at startup via launcher)
-    if (backups_enabled()) {
+    if (config_backup::writes_backups()) {
         std::string env_path = hfs::join_path(hfs::parent_path(path), "helixscreen.env");
         write_rolling_backup(env_path, env_backup_primary(), env_backup_fallback());
     }
@@ -1588,7 +1552,7 @@ bool Config::save() {
     // startup backup in init() — a wizard-incomplete config holds preset
     // defaults, not user data, and must never overwrite the one good recovery
     // copy.
-    if (backups_enabled() && !is_wizard_required()) {
+    if (config_backup::writes_backups() && !is_wizard_required()) {
         write_rolling_backup(path, config_backup_primary(), config_backup_fallback());
     }
     return true;
@@ -2085,8 +2049,10 @@ void Config::reset_to_defaults() {
     // and save() both refuse to back up a wizard-incomplete document, which the
     // defaults are. The env backup comes back on the next start from the
     // unchanged helixscreen.env, which a factory reset does not touch.
-    remove_backups(config_backup_search_paths());
-    remove_backups(env_backup_search_paths());
+    if (config_backup::writes_backups()) {
+        remove_backups(config_backup::config_search_paths());
+        remove_backups(config_backup::env_search_paths());
+    }
 
     spdlog::info("[Config] Configuration reset to defaults. Wizard will run on next startup.");
 }

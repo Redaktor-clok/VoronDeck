@@ -427,6 +427,8 @@ lv_obj_t* BeltTensionPanel::create(lv_obj_t* parent) {
 // ============================================================================
 
 void BeltTensionPanel::set_api(helix::IMoonrakerClient* client, IMoonrakerAPI* api) {
+    if (calibrator_ && client_ == client && api_ == api)
+        return;
     client_ = client;
     api_ = api;
 
@@ -2135,16 +2137,11 @@ std::string BeltTensionPanel::tune_last_message() const {
 void BeltTensionPanel::refresh_gate() {
     auto& ps = get_printer_state();
 
-    // printer_has_accelerometer lives on PrinterCapabilitiesState and is not
-    // re-exported on PrinterState, so reach it through the XML subject registry
-    // the way WizardInputShaperStep::has_accelerometer() does. It can be absent
-    // before discovery has run; absent means "no accelerometer", never "yes".
+    // The accelerometer subject can be absent until discovery has run.
     lv_subject_t* accel_subj = lv_xml_get_subject(nullptr, "printer_has_accelerometer");
 
     helix::calibration::BeltGateInputs in;
-    // "Connected" has to mean commands will actually run: Moonraker up but
-    // klippy down (an emergency stop, a crash) refuses gcode, so a sweep
-    // started then would stall until the guard fired.
+    // Moonraker alone can be reachable while Klipper refuses commands.
     in.connected = lv_subject_get_int(ps.network_state().get_nav_buttons_enabled_subject()) != 0 &&
                    lv_subject_get_int(ps.network_state().get_klippy_state_subject()) ==
                        static_cast<int>(KlippyState::READY);
@@ -2156,22 +2153,28 @@ void BeltTensionPanel::refresh_gate() {
     in.print_active = lv_subject_get_int(ps.print_state().get_print_active_subject()) != 0;
 
     const auto gate = helix::calibration::evaluate_belt_gate(in);
+    if (in.connected && calibrator_ && calibrator_->awaiting_motion()) {
+        calibrator_->confirm_motion_finished([this]() {
+            if (subjects_initialized_)
+                refresh_gate();
+        });
+    }
     const bool calibrator_idle =
         !calibrator_ ||
-        calibrator_->get_state() == helix::calibration::BeltTensionCalibrator::State::IDLE;
+        (calibrator_->get_state() == helix::calibration::BeltTensionCalibrator::State::IDLE &&
+         !calibrator_->awaiting_motion());
     lv_subject_set_int(&can_start_subject_,
                        gate == helix::calibration::BeltGate::OK && calibrator_idle ? 1 : 0);
     if (gate == helix::calibration::BeltGate::NOT_COREXY && !detected_hw_.kinematics_name.empty()) {
-        // Name what the printer is, so the user can tell a wrong machine from
-        // a missing detection.
         lv_subject_copy_string(&gate_message_subject_,
                                fmt::format(lv_tr("Belt Tension needs a CoreXY printer. "
                                                  "This one is {}."),
                                            detected_hw_.kinematics_name)
                                    .c_str());
     } else if (gate == helix::calibration::BeltGate::OK && calibrator_ &&
-               calibrator_->get_state() ==
-                   helix::calibration::BeltTensionCalibrator::State::BUZZING) {
+               (calibrator_->get_state() ==
+                    helix::calibration::BeltTensionCalibrator::State::BUZZING ||
+                calibrator_->awaiting_motion())) {
         lv_subject_copy_string(&gate_message_subject_, lv_tr("Wait for the motor to stop"));
     } else {
         lv_subject_copy_string(&gate_message_subject_,
@@ -2179,10 +2182,7 @@ void BeltTensionPanel::refresh_gate() {
     }
     spdlog::debug("[BeltTension] gate = {}", helix::calibration::belt_gate_message(gate));
 
-    // A precondition that fails mid-measurement ends the measurement. The case
-    // that makes this real is a print starting while the user is measuring: the
-    // toolhead is now doing two jobs at once, and every later reading is
-    // garbage from both.
+    // A new print or a lost connection invalidates the current measurement.
     if (gate != helix::calibration::BeltGate::OK && measuring()) {
         spdlog::warn("[BeltTension] Gate closed mid-measurement: {}",
                      helix::calibration::belt_gate_message(gate));

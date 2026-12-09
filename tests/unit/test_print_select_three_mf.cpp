@@ -149,27 +149,34 @@ TEST_CASE_METHOD(ArchivePanel,
     CHECK(PrintSelectPanelTestAccess::plate_position(*panel_) == "2/2");
 }
 
-TEST_CASE_METHOD(ArchivePanel, "a reprint of a plate opens the archive already read on that plate",
+TEST_CASE_METHOD(ArchivePanel, "a reprint opens on its plate before or after the archive is read",
                  "[print_select][three_mf][reprint]") {
-    PlantedGcode file("Set.gcode.3mf", "", fixture_bytes("multi_plate.gcode.3mf"));
-    load(file.name());
-    PrintSelectPanelTestAccess::select_file(*panel_, file.name());
-    drain();
-    REQUIRE(PrintSelectPanelTestAccess::plate_text(*panel_) == "Plate 2");
-    REQUIRE(PrintSelectPanelTestAccess::plate_position(*panel_) == "1/2");
-    REQUIRE(PrintSelectPanelTestAccess::selected_colors(*panel_) !=
-            std::vector<std::string>{"#000000", "#FF0000"});
-
-    REQUIRE(panel_->select_file_by_name(file.name(), 5));
+    const auto bytes = fixture_bytes("multi_plate.gcode.3mf");
+    PlantedGcode file("Set.gcode.3mf", "", bytes);
+    SECTION("summary already available") {
+        load(file.name());
+        REQUIRE(panel_->select_file_by_name(file.name(), 5));
+    }
+    SECTION("summary arrives after the detail opens") {
+        PrintFileData listed{};
+        listed.filename = file.name();
+        listed.file_size_bytes = bytes.size();
+        PrintSelectPanelTestAccess::set_files(*panel_, {listed});
+        mock_client_.defer_next("server.files.metadata");
+        REQUIRE(panel_->select_file_by_name(file.name(), 5));
+        drain();
+        REQUIRE(PrintSelectPanelTestAccess::plate_count(*panel_) == 0);
+        mock_client_.fire_deferred("server.files.metadata");
+    }
     drain();
     CHECK(PrintSelectPanelTestAccess::plate_text(*panel_) == "Plate 5");
     CHECK(PrintSelectPanelTestAccess::plate_position(*panel_) == "2/2");
     CHECK(PrintSelectPanelTestAccess::selected_colors(*panel_) ==
           std::vector<std::string>{"#000000", "#FF0000"});
-    const PrintFileData* row = PrintSelectPanelTestAccess::find_file(*panel_, file.name());
-    REQUIRE(row);
-    REQUIRE(row->filament_types.size() == 2);
-    CHECK(row->filament_types[1] == "PLA");
+    auto* detail = PrintSelectPanelTestAccess::detail_view(*panel_);
+    REQUIRE(detail);
+    CHECK(detail->get_filament_materials() == std::vector<std::string>{"ABS", "PLA"});
+    CHECK(detail->get_tools_used() == std::set<int>{0, 1});
     auto* prep = PrintSelectPanelTestAccess::prep_manager(*panel_);
     REQUIRE(prep);
     REQUIRE(PrintSelectPanelTestAccess::prepare_archive_start(*panel_));

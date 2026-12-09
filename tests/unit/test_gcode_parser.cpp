@@ -7,7 +7,6 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <iostream>
 #include <map>
 #include <set>
 #include <sstream>
@@ -39,12 +38,6 @@ TEST_CASE("GCodeParser - Basic movement parsing", "[gcode][parser]") {
         parser.parse_line("G1 X10 Y20 Z0.2");
         auto file = parser.finalize();
 
-        // Debug: print all layers
-        for (size_t i = 0; i < file.layers.size(); i++) {
-            std::cerr << "DEBUG: Layer " << i << " Z=" << file.layers[i].z_height
-                      << " segments=" << file.layers[i].segments.size() << std::endl;
-        }
-
         REQUIRE(file.layers.size() == 1);
         REQUIRE(file.layers[0].z_height == Approx(0.2f));
     }
@@ -73,14 +66,15 @@ TEST_CASE("GCodeParser - Layer detection", "[gcode][parser]") {
     SECTION("Detect Z-axis layer changes") {
         parser.parse_line("G1 X0 Y0 Z0.2 E1");
         parser.parse_line("G1 X10 Y10 E2");
-        parser.parse_line("G1 X0 Y0 Z0.4 E3"); // New layer
-        parser.parse_line("G1 X20 Y20 E4");
+        parser.parse_line("G1 X0 Y0 Z0.4 E3");   // New layer
+        parser.parse_line("G1 X20 Y20 Z0.2 E4"); // return from a z-hop without a marker
 
         auto file = parser.finalize();
 
-        REQUIRE(file.layers.size() == 2);
+        REQUIRE(file.layers.size() == 3);
         REQUIRE(file.layers[0].z_height == Approx(0.2f));
         REQUIRE(file.layers[1].z_height == Approx(0.4f));
+        CHECK(file.layers[2].z_height == Approx(0.2f));
     }
 
     SECTION("Find layer by Z height") {

@@ -451,6 +451,7 @@ bool GCodeLayerIndex::build_from_file(const std::string& filepath,
     uint16_t current_layer_lines = 0;
     bool use_layer_markers = false;
     bool pending_layer_start = false;
+    std::optional<float> pending_layer_height;
     bool first_layer_started = false;
 
     BlockLineReader reader(file);
@@ -500,7 +501,12 @@ bool GCodeLayerIndex::build_from_file(const std::string& filepath,
             }
             use_layer_markers = true;
             pending_layer_start = true;
+            pending_layer_height.reset();
             // We'll start the new layer when we see the next Z move
+        } else if (pending_layer_start) {
+            if (auto height = named_layer_height(line)) {
+                pending_layer_height = height;
+            }
         }
 
         // Track extrusion mode. M82/M83 are whole-line commands in the prologue.
@@ -604,7 +610,8 @@ bool GCodeLayerIndex::build_from_file(const std::string& filepath,
                     // before it reads this layer's bytes.
                     StreamingLayerEntry entry{};
                     entry.file_offset = current_offset;
-                    entry.z_height = z;
+                    entry.z_height = std::max(z, pending_layer_height.value_or(z));
+                    pending_layer_height.reset();
                     entry.byte_length = 0; // Will be filled when layer ends
                     entry.line_count = 0;  // Will be filled when layer ends
                     entry.flags = absolute_extrusion ? StreamingLayerEntry::FLAG_ABSOLUTE_EXTRUSION

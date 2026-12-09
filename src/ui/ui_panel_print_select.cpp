@@ -2280,6 +2280,12 @@ void PrintSelectPanel::show_detail_view() {
                            selected_filament_colors_, selected_filament_materials_,
                            selected_file_size_bytes_, selected_modified_timestamp_,
                            selected_gcode_end_byte_, selected_local_path_);
+        const auto shown = std::find_if(file_list_.begin(), file_list_.end(), [&](const auto& f) {
+            return f.archive && f.filename == filename;
+        });
+        if (shown != file_list_.end()) {
+            sync_archive_palette(*shown);
+        }
         // Update history status display in detail view
         detail_view_->update_history_status(selected_history_status_, selected_success_count_);
     }

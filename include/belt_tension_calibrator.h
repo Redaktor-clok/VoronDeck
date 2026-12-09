@@ -107,7 +107,7 @@ class BeltTensionCalibrator {
      *
      * Runs TEST_RESONANCES on the path's diagonal and reports the parsed
      * curves. All three callbacks run on the LVGL thread. A run already in
-     * progress is cancelled first.
+     * progress must finish before another measurement starts.
      *
      * @param path Which belt diagonal to sweep
      * @param on_progress (percent 0-100, current sweep frequency Hz)
@@ -126,8 +126,7 @@ class BeltTensionCalibrator {
      * moves before homing; a refusal reaches on_refused and nothing is sent,
      * not even the G28. Otherwise the script is sent with the plan's timeout and on_done
      * fires on its ack (the script's M400 holds the ack until the laps
-     * finish). All callbacks run on the LVGL thread. A run already in
-     * progress is cancelled first, and cancel() silences this one the same way.
+     * finish). All callbacks run on the LVGL thread. cancel() silences them.
      */
     void settle(const BeltSettleInputs& inputs, std::function<void()> on_done,
                 std::function<void(BeltSettleRefusal)> on_refused, BeltErrorCallback on_error);
@@ -152,6 +151,12 @@ class BeltTensionCalibrator {
     /// Stop listening to the running sweep. The printer keeps sweeping.
     void cancel();
 
+    /// After cancellation, wait for Klipper's queued moves before enabling another run.
+    bool awaiting_motion() const {
+        return motion_wait_ != MotionWait::NONE;
+    }
+    void confirm_motion_finished(std::function<void()> on_idle);
+
     /// Stop the printer: cancel() then emergency_stop_and_restart().
     void emergency_abort();
 
@@ -159,6 +164,9 @@ class BeltTensionCalibrator {
     void reset();
 
   private:
+    enum class MotionWait { NONE, NEED_CONFIRMATION, PENDING };
+    MotionWait motion_wait_ = MotionWait::NONE;
+    bool can_begin_motion(const BeltErrorCallback& on_error) const;
     std::atomic<State> state_{State::IDLE};
     IMoonrakerAPI* api_ = nullptr;
     BeltTensionHardware hardware_;

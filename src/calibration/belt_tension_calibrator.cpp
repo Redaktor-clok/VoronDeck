@@ -19,6 +19,14 @@
 
 namespace helix::calibration {
 
+namespace {
+bool command_moves_printer(BeltTensionCalibrator::State state) {
+    using State = BeltTensionCalibrator::State;
+    return state == State::HOMING || state == State::MEASURING || state == State::SETTLING ||
+           state == State::BUZZING;
+}
+} // namespace
+
 // ============================================================================
 // Constructors / Destructor
 // ============================================================================
@@ -84,20 +92,26 @@ void BeltTensionCalibrator::detect_hardware(BeltHardwareDetectCallback on_comple
 // measure_path() — home, then sweep one belt diagonal
 // ============================================================================
 
+bool BeltTensionCalibrator::can_begin_motion(const BeltErrorCallback& on_error) const {
+    if (!api_) {
+        if (on_error)
+            on_error("No printer connection");
+        return false;
+    }
+    if (awaiting_motion() || command_moves_printer(get_state())) {
+        if (on_error)
+            on_error("Wait for the motor to stop");
+        return false;
+    }
+    return true;
+}
+
 void BeltTensionCalibrator::measure_path(
     BeltPath path, std::function<void(int percent, float freq_hz)> on_progress,
     std::function<void(BeltResponse)> on_complete, BeltErrorCallback on_error,
     std::optional<BeltSweepWindow> window) {
-    if (!api_) {
-        spdlog::warn("[BeltTension] measure_path called without API");
-        if (on_error) {
-            on_error("No printer connection");
-        }
+    if (!can_begin_motion(on_error))
         return;
-    }
-
-    // A run may still be sweeping; stop listening to it before starting anew.
-    cancel();
     const uint32_t generation = ++run_generation_;
 
     state_.store(State::HOMING);
@@ -156,15 +170,8 @@ void BeltTensionCalibrator::measure_path(
 void BeltTensionCalibrator::settle(const BeltSettleInputs& inputs, std::function<void()> on_done,
                                    std::function<void(BeltSettleRefusal)> on_refused,
                                    BeltErrorCallback on_error) {
-    if (!api_) {
-        spdlog::warn("[BeltTension] settle called without API");
-        if (on_error) {
-            on_error("No printer connection");
-        }
+    if (!can_begin_motion(on_error))
         return;
-    }
-
-    cancel();
     const uint32_t generation = ++run_generation_;
 
     // Planned before homing, so a refusal sends nothing at all. A G28 homes
@@ -228,15 +235,8 @@ void BeltTensionCalibrator::settle(const BeltSettleInputs& inputs, std::function
 
 void BeltTensionCalibrator::buzz_path(BeltPath path, std::function<void()> on_done,
                                       BeltErrorCallback on_error) {
-    if (!api_) {
-        spdlog::warn("[BeltTension] buzz_path called without API");
-        if (on_error) {
-            on_error("No printer connection");
-        }
+    if (!can_begin_motion(on_error))
         return;
-    }
-
-    cancel();
     const uint32_t generation = ++run_generation_;
     const std::string gcode = std::string("STEPPER_BUZZ STEPPER=") + belt_path_stepper(path);
     state_.store(State::BUZZING);
@@ -270,12 +270,38 @@ void BeltTensionCalibrator::buzz_path(BeltPath path, std::function<void()> on_do
 
 void BeltTensionCalibrator::cancel() {
     spdlog::info("[BeltTension] Cancelling (was state={})", static_cast<int>(state_.load()));
+    if (!awaiting_motion() && command_moves_printer(get_state())) {
+        motion_wait_ = MotionWait::NEED_CONFIRMATION;
+    }
     ++run_generation_;
     if (run_cancel_) {
         run_cancel_();
         run_cancel_ = nullptr;
     }
     state_.store(State::IDLE);
+}
+
+void BeltTensionCalibrator::confirm_motion_finished(std::function<void()> on_idle) {
+    if (!api_ || motion_wait_ != MotionWait::NEED_CONFIRMATION)
+        return;
+    // Klipper serializes this command behind the cancelled G28, sweep, laps or buzz.
+    // It also waits for queued moves. A lost RPC reply cannot certify that the head stopped.
+    motion_wait_ = MotionWait::PENDING;
+    api_->execute_gcode(
+        "M400",
+        lifetime_.bg_cb("BeltTension::motion_idle",
+                        [this, on_idle]() {
+                            motion_wait_ = MotionWait::NONE;
+                            if (on_idle)
+                                on_idle();
+                        }),
+        lifetime_.bg_cb("BeltTension::motion_unconfirmed",
+                        [this](const MoonrakerError& error) {
+                            motion_wait_ = MotionWait::NEED_CONFIRMATION;
+                            spdlog::warn("[BeltTension] Could not confirm motion finished: {}",
+                                         error.message);
+                        }),
+        IAdvancedAPI::kShaperTimeoutMs, /*silent=*/true);
 }
 
 void BeltTensionCalibrator::emergency_abort() {

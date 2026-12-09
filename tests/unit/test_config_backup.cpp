@@ -335,13 +335,7 @@ TEST_CASE("full backup-restore cycle survives simulated Moonraker wipe", "[confi
 // ─── upgrade safety: backup freshness ─────────────────────────────────────────
 
 TEST_CASE("rolling backup written on startup ensures fresh recovery data", "[config_backup]") {
-    // TEST_MIRROR_OK: nothing is reimplemented — write_rolling_backup() and
-    // restore_from_backup() below are the production helix::config_backup symbols
-    // Config::init() itself calls (config.cpp:1611/1968). The comment names the
-    // CALL SEQUENCE init() performs, which needs a real settings path to drive.
-    // Simulates the Config::init() fix: rolling backup is written every startup,
-    // not just on explicit save. Verifies that even without a save() call,
-    // a fresh backup exists for upgrade recovery.
+    // A startup backup survives an upgrade even without an explicit user save.
     TmpDir dir("startup_backup");
 
     std::string config = dir.file("settings.json");
@@ -367,41 +361,45 @@ TEST_CASE("rolling backup written on startup ensures fresh recovery data", "[con
             R"({"moonraker_host":"192.168.1.50","wizard_completed":true})");
 }
 
-TEST_CASE("default config blocks backup recovery without tarball removal fix", "[config_backup]") {
-    // Demonstrates the bug: if a default settings.json exists (from tarball),
-    // restore_from_backup skips recovery because "target exists".
+TEST_CASE("upgrade recovery starts once the tarball default is removed", "[config_backup]") {
     TmpDir dir("default_blocks");
 
     std::string target = dir.file("settings.json");
     std::string backup = dir.file("settings.json.backup");
 
-    // User's real config in backup
     write_file(backup, R"({"moonraker_host":"192.168.1.50"})");
-    // Tarball default in target
     write_file(target, R"({"moonraker_host":"127.0.0.1"})");
 
-    // restore_from_backup refuses because target exists — this is the bug scenario
     REQUIRE_FALSE(restore_from_backup(target, "Config", {backup}));
-    // User's config is NOT recovered; default remains
     REQUIRE(helix::text_io::read_file(target).value_or("") == R"({"moonraker_host":"127.0.0.1"})");
-}
-
-TEST_CASE("missing config triggers backup recovery after tarball removal fix", "[config_backup]") {
-    // With the fix: tarball default is removed before Phase 6, so if restore
-    // fails, the file is missing and restore_from_backup kicks in.
-    TmpDir dir("fix_recovery");
-
-    std::string target = dir.file("settings.json");
-    std::string backup = dir.file("settings.json.backup");
-
-    write_file(backup, R"({"moonraker_host":"192.168.1.50"})");
-    // No target file (tarball default was removed by the fix)
-    REQUIRE_FALSE(fs::exists(target));
-
+    REQUIRE(fs::remove(target));
     REQUIRE(restore_from_backup(target, "Config", {backup}));
     REQUIRE(helix::text_io::read_file(target).value_or("") ==
             R"({"moonraker_host":"192.168.1.50"})");
 }
+
+#ifdef __linux__
+TEST_CASE("rolling backup ownership follows the active package", "[config_backup]") {
+    TmpDir dir("backup_owner");
+    const auto current = dir.file("current");
+    const auto active = dir.path / "release" / "bin";
+    const auto other = dir.path / "other" / "bin";
+    fs::create_directories(active);
+    fs::create_directories(other);
+    const auto exe = (active / "helix-screen").string();
+    const auto second = (other / "helix-screen").string();
+    write_file(exe, "");
+    write_file(second, "");
+    CHECK(owns_rolling_backups(current, second)); // Unmanaged.
+    fs::create_directory_symlink(active.parent_path(), current);
+    CHECK(owns_rolling_backups(current, exe));
+    CHECK_FALSE(owns_rolling_backups(current, second));
+    REQUIRE(fs::remove(current));
+    fs::create_directory_symlink(other.parent_path(), current);
+    CHECK_FALSE(owns_rolling_backups(current, exe));
+    CHECK(owns_rolling_backups(current, second));
+}
+#endif
 
 TEST_CASE("restore_from_backup falls back to legacy backup names", "[config_backup]") {
     TmpDir dir("legacy_backup");

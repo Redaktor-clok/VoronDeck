@@ -7,6 +7,15 @@
 
 namespace helix::config_backup {
 
+#ifdef __linux__
+/// A managed install's current link selects the bin directory that owns rolling backups.
+bool owns_rolling_backups(const std::string& current_link, const std::string& executable);
+#endif
+
+bool writes_backups();
+std::vector<std::string> config_search_paths();
+std::vector<std::string> env_search_paths();
+
 /// Atomically write data to a backup path (write-to-tmp + rename for crash safety).
 /// Creates parent directories if needed. Returns true on success.
 bool write_backup_file(const std::string& src_path, const std::string& backup_path);

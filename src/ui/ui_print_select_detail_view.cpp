@@ -528,13 +528,15 @@ void PrintSelectDetailView::set_analysis_dependencies(IMoonrakerAPI* api,
 // ============================================================================
 
 void PrintSelectDetailView::set_file_palette(const std::vector<std::string>& filament_colors,
-                                             const std::vector<std::string>& filament_materials) {
+                                             const std::vector<std::string>& filament_materials,
+                                             std::set<int> plate_tools) {
+    archive_plate_tools_ = std::move(plate_tools);
     current_filament_colors_ = filament_colors;
     current_filament_materials_ = filament_materials;
     palette_settled_ = !current_filament_colors_.empty();
     filament_mapping_card_.update(filament_colors, filament_materials);
-    publish_card_visibility();
-    publish_material_text();
+    render_authoritative_chips(tools_used_effective());
+    publish_mapping_ready();
 }
 
 void PrintSelectDetailView::set_card_used_tools(std::optional<std::set<int>> used) {
@@ -599,6 +601,7 @@ void PrintSelectDetailView::show(const std::string& filename, const std::string&
 
     // Cache parameters for on_activate() to use
     current_filename_ = filename;
+    archive_plate_tools_.clear();
     current_path_ = current_path;
     current_local_path_ = local_path;
     current_filament_type_ = filament_type;
@@ -1026,6 +1029,7 @@ void PrintSelectDetailView::on_deactivating(DeactivateReason reason) {
     // follows: a late scan answer from a still-running worker is cancelled
     // with the view's lifetime anyway, and the next open must not treat
     // the previous open's settlement as authorization to delete files.
+    archive_plate_tools_.clear();
     headless_scan_done_ = false;
     headless_scan_settled_ = false;
     printer_stop_wait_timed_out_ = false;
@@ -1199,6 +1203,7 @@ void PrintSelectDetailView::on_ui_destroyed() {
 
     // Pause and clear gcode viewer state (widget is already deleted by base)
     gcode_loaded_ = false;
+    archive_plate_tools_.clear();
     // gcode_loaded_ flipping false can drop readiness (when the headless scan
     // hasn't finished), and detail_mapping_ready must ALWAYS equal
     // is_preflight_ready(). Every other site that flips readiness republishes —
@@ -1774,6 +1779,9 @@ void PrintSelectDetailView::recompute_preflight() {
 }
 
 std::set<int> PrintSelectDetailView::tools_used_effective() const {
+    if (!archive_plate_tools_.empty()) {
+        return archive_plate_tools_;
+    }
     // Prefer whatever the viewer read off the file. helix::ui::gcode_viewer_get_tools_used()
     // owns that source choice for BOTH print surfaces — parsed file on a full
     // load, layer-index scan when streaming — including the single-extruder {0}

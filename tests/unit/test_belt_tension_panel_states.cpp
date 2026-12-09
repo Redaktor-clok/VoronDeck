@@ -158,6 +158,10 @@ class BeltPanelFixture : public XMLTestFixture {
     MoonrakerClientMock& mock() {
         return client_;
     }
+    void reopen() {
+        panel_->set_api(&client_, &api_);
+        panel_->on_activate();
+    }
     lv_obj_t* view() {
         return view_;
     }
@@ -316,9 +320,7 @@ class BeltPanelFixture : public XMLTestFixture {
         return lv_subject_get_string(s);
     }
 
-    /// Advance virtual time in 100ms steps, pumping LVGL timers and the
-    /// UpdateQueue so mock sweep lines, guard timers and marshalled callbacks
-    /// all get their turn.
+    /// Advance virtual time and deliver mock events and UI callbacks.
     void pump_ms(uint32_t ms) {
         for (uint32_t t = 0; t < ms; t += 100) {
             lv_tick_inc(100);
@@ -326,13 +328,9 @@ class BeltPanelFixture : public XMLTestFixture {
             UpdateQueue::instance().drain();
         }
     }
-    /// Pumps in 100ms steps until `done` holds or the budget runs out.
     template <typename Pred> bool pump_until(Pred done, uint32_t budget_ms) {
-        for (uint32_t t = 0; t < budget_ms && !done(); t += 100) {
-            lv_tick_inc(100);
-            lv_timer_handler_safe();
-            UpdateQueue::instance().drain();
-        }
+        for (uint32_t t = 0; t < budget_ms && !done(); t += 100)
+            pump_ms(100);
         return done();
     }
     bool pump_until_state(int want, uint32_t budget_ms = 60000) {
@@ -582,22 +580,24 @@ TEST_CASE("a stall trips the stall guard", "[belt][panel]") {
     CHECK(fx.text("bt_error_message").find("SSH") != std::string::npos);
 }
 
-TEST_CASE("closing mid-run stops listening", "[belt][panel]") {
+TEST_CASE("reopening a cancelled sweep waits for the printer to finish", "[belt][panel]") {
     BeltPanelFixture fx;
     REQUIRE(fx.wait_gate_open());
+    fx.mock().set_belt_line_interval_ms(50);
     fx.panel().handle_start_clicked();
-    REQUIRE(fx.pump_until_state(static_cast<int>(BeltTensionPanel::ViewState::RUNNING)));
+    REQUIRE(fx.pump_until_int("bt_running_path", 0)); // settle finished, path A is sweeping
 
+    fx.mock().defer_next("printer.gcode.script"); // M400 behind the sweep
     fx.panel().on_deactivate(DeactivateReason::NavigateAway);
-    UpdateQueue::instance().drain();
-    CHECK(fx.state_int("belt_tension_state") ==
-          static_cast<int>(BeltTensionPanel::ViewState::START));
-
-    // The mock sweep timer keeps firing, but the cancelled run may not act on
-    // it: the panel has to stay on START.
+    fx.reopen();
     fx.pump_ms(5000);
+    CHECK(fx.state_int("bt_can_start") == 0);
+    CHECK(fx.text("bt_gate_message") == "Wait for the motor to stop");
+    fx.panel().handle_start_clicked();
     CHECK(fx.state_int("belt_tension_state") ==
           static_cast<int>(BeltTensionPanel::ViewState::START));
+    fx.mock().fire_deferred("printer.gcode.script");
+    CHECK(fx.wait_gate_open());
 }
 
 TEST_CASE("Start stays disabled while klippy is not ready", "[belt][panel][gating]") {

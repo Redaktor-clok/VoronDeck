@@ -92,7 +92,7 @@ void emit_ring(std::string& out, float z_start, float z_step_per_move, float hal
         z += z_step_per_move;
         if (z_on_every_move) {
             // Leading-dot E, constant per move — the Orca spiral-vase form.
-            snprintf(buf, sizeof(buf), "G1 Z%.3f X%.3f Y%.3f E.07628\n", z, x, y);
+            snprintf(buf, sizeof(buf), "G1 Z%.4f X%.3f Y%.3f E.07628\n", z, x, y);
         } else {
             snprintf(buf, sizeof(buf), "G1 X%.3f Y%.3f E.07628\n", x, y);
         }
@@ -184,13 +184,9 @@ TEST_CASE("#1127 spiral-vase: streaming layers keep their extrusion flags",
     CHECK(mid.extrusion >= mid.total - 1);
 }
 
-TEST_CASE("#1127 spiral-vase: index XY bounds match the full-file parser",
+TEST_CASE("#1127 spiral-vase: indexed layers and XY bounds match the full-file parser",
           "[gcode][streaming][vase1127]") {
-    constexpr int kLayers = 40;
-    constexpr int kSteps = 64;
-
     auto check_bounds = [](const std::string& path) {
-        // Ground truth: the whole file through one parser.
         GCodeParser parser;
         std::ifstream f(path);
         std::string line;
@@ -205,9 +201,12 @@ TEST_CASE("#1127 spiral-vase: index XY bounds match the full-file parser",
         const auto& st = index.get_stats();
         REQUIRE(st.has_xy_bounds());
 
-        // The index accumulates over every extruding move, so it should agree
-        // with the full parse to within float noise — not the "sample three
-        // layers" estimate that framed vase prints against a 3-point hull.
+        REQUIRE(index.get_layer_count() == 3);
+        REQUIRE(full.layers.size() == 4); // the full parser keeps the prologue
+        for (size_t i = 0; i < index.get_layer_count(); ++i) {
+            CHECK(index.get_layer_z(i) == Approx(0.4f + 0.2f * i));
+            CHECK(full.layers[i + 1].z_height == Approx(index.get_layer_z(i)));
+        }
         CHECK(st.min_x == Approx(full.global_bounding_box.min.x).margin(0.01));
         CHECK(st.max_x == Approx(full.global_bounding_box.max.x).margin(0.01));
         CHECK(st.min_y == Approx(full.global_bounding_box.min.y).margin(0.01));
@@ -215,11 +214,11 @@ TEST_CASE("#1127 spiral-vase: index XY bounds match the full-file parser",
     };
 
     SECTION("vase mode") {
-        TempGCodeFile g("vase_bb", make_vase_gcode(kLayers, kSteps));
+        TempGCodeFile g("vase_bb", make_vase_gcode(3, 400)); // 0.0005 mm per move
         check_bounds(g.path());
     }
     SECTION("normal mode (control)") {
-        TempGCodeFile g("norm_bb", make_normal_gcode(kLayers, kSteps));
+        TempGCodeFile g("norm_bb", make_normal_gcode(3, 64));
         check_bounds(g.path());
     }
 }
