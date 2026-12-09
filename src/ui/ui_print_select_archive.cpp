@@ -211,7 +211,8 @@ void PrintSelectPanel::sync_archive_palette(const PrintFileData& file) {
     selected_filament_type_ = file.filament_type;
     selected_filament_colors_ = file.filament_colors;
     selected_filament_materials_ = file.filament_types;
-    if (!detail_view_ || !detail_view_open_) {
+    // The panel tracks an opening card before navigation marks the overlay visible.
+    if (!detail_view_ || (!detail_view_open_ && !detail_view_->is_visible())) {
         return;
     }
     std::set<int> tools;
