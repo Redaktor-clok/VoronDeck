@@ -1,5 +1,7 @@
 locale: ja
 translations:
+  "Tool Mapping Unavailable": "ツールの割り当てを確認できません"
+  "Wait for the printer's tool mapping to refresh, then try again.": "プリンターがツールの割り当てを更新するまで待ってから、もう一度お試しください。"
   "Z can't jog below 0mm": "Z軸は0 mmより下に移動できません"
   "Two Tools on One Toolhead": "2つのツールに同じヘッドが割り当てられています"
   ? "{} and {} would both print from the same toolhead. This printer gives each toolhead one tool number, so one of them would print from a different toolhead than the one shown. Choose a different toolhead for one of them in Filament Mapping."

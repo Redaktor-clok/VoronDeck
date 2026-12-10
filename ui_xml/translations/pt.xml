@@ -4148,6 +4148,7 @@
   <translation tag="Tool" pt="Ferramenta"/>
   <translation tag="Tool Change Failed" pt="Falha ao trocar de ferramenta"/>
   <translation tag="Tool Changer" pt="Trocador de Ferramentas"/>
+  <translation tag="Tool Mapping Unavailable" pt="Mapeamento de ferramentas indisponível"/>
   <translation tag="Tool Offsets" pt="Offsets de ferramenta"/>
   <translation tag="Tool Switcher" pt="Seletor de ferramentas"/>
   <translation tag="Tool change failed: {}" pt="Falha ao trocar ferramenta: {}"/>
@@ -4425,6 +4426,7 @@
   <translation tag="Wait for the current operation to complete or cancel it first" pt="Aguarde a conclusão da operação atual ou cancele-a primeiro"/>
   <translation tag="Wait for the motor to stop" pt="Aguarde o motor parar"/>
   <translation tag="Wait for the nozzle to stop moving" pt="Aguarde o bico parar de se mover"/>
+  <translation tag="Wait for the printer&apos;s tool mapping to refresh, then try again." pt="Aguarde a impressora atualizar o mapeamento de ferramentas e tente novamente."/>
   <translation tag="Wait for the running INDX operation to finish" pt="Aguarde a operação INDX em andamento terminar"/>
   <translation tag="Wait until the print finishes" pt="Aguarde até a impressão terminar"/>
   <translation tag="Waiting for %s to finish. One heater at a time." pt="Aguardando %s terminar. Um aquecedor por vez."/>

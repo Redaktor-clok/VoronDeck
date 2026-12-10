@@ -1,5 +1,7 @@
 locale: pt
 translations:
+  "Tool Mapping Unavailable": "Mapeamento de ferramentas indisponível"
+  "Wait for the printer's tool mapping to refresh, then try again.": "Aguarde a impressora atualizar o mapeamento de ferramentas e tente novamente."
   "Z can't jog below 0mm": "O eixo Z não pode descer abaixo de 0 mm"
   "Two Tools on One Toolhead": "Duas ferramentas em um cabeçote"
   ? "{} and {} would both print from the same toolhead. This printer gives each toolhead one tool number, so one of them would print from a different toolhead than the one shown. Choose a different toolhead for one of them in Filament Mapping."

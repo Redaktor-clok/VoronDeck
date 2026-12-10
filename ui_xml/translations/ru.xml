@@ -4208,6 +4208,7 @@
   <translation tag="Tool" ru="Инструмент"/>
   <translation tag="Tool Change Failed" ru="Ошибка смены инструмента"/>
   <translation tag="Tool Changer" ru="Сменщик инструментов"/>
+  <translation tag="Tool Mapping Unavailable" ru="Назначения инструментов недоступны"/>
   <translation tag="Tool Offsets" ru="Смещения инструментов"/>
   <translation tag="Tool Switcher" ru="Переключатель инструментов"/>
   <translation tag="Tool change failed: {}" ru="Ошибка смены инструмента: {}"/>
@@ -4485,6 +4486,7 @@
   <translation tag="Wait for the current operation to complete or cancel it first" ru="Дождитесь завершения текущей операции или сначала отмените её"/>
   <translation tag="Wait for the motor to stop" ru="Дождитесь остановки двигателя"/>
   <translation tag="Wait for the nozzle to stop moving" ru="Дождитесь остановки сопла"/>
+  <translation tag="Wait for the printer&apos;s tool mapping to refresh, then try again." ru="Дождитесь, пока принтер обновит назначения инструментов, и повторите попытку."/>
   <translation tag="Wait for the running INDX operation to finish" ru="Дождитесь завершения текущей операции INDX"/>
   <translation tag="Wait until the print finishes" ru="Дождитесь завершения печати"/>
   <translation tag="Waiting for %s to finish. One heater at a time." ru="Ожидание завершения %s. Только один нагреватель одновременно."/>

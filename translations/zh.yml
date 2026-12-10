@@ -1,5 +1,7 @@
 locale: zh
 translations:
+  "Tool Mapping Unavailable": "工具映射不可用"
+  "Wait for the printer's tool mapping to refresh, then try again.": "请等待打印机更新工具映射，然后重试。"
   "Z can't jog below 0mm": "Z 轴无法点动到 0 毫米以下"
   "Two Tools on One Toolhead": "两个工具共用一个工具头"
   ? "{} and {} would both print from the same toolhead. This printer gives each toolhead one tool number, so one of them would print from a different toolhead than the one shown. Choose a different toolhead for one of them in Filament Mapping."

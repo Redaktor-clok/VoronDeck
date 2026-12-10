@@ -4148,6 +4148,7 @@
   <translation tag="Tool" zh="工具"/>
   <translation tag="Tool Change Failed" zh="工具切换失败"/>
   <translation tag="Tool Changer" zh="换刀器"/>
+  <translation tag="Tool Mapping Unavailable" zh="工具映射不可用"/>
   <translation tag="Tool Offsets" zh="工具偏移"/>
   <translation tag="Tool Switcher" zh="工具切换器"/>
   <translation tag="Tool change failed: {}" zh="工具切换失败: {}"/>
@@ -4425,6 +4426,7 @@
   <translation tag="Wait for the current operation to complete or cancel it first" zh="请等待当前操作完成，或先将其取消"/>
   <translation tag="Wait for the motor to stop" zh="请等待电机停止"/>
   <translation tag="Wait for the nozzle to stop moving" zh="请等待喷嘴停止移动"/>
+  <translation tag="Wait for the printer&apos;s tool mapping to refresh, then try again." zh="请等待打印机更新工具映射，然后重试。"/>
   <translation tag="Wait for the running INDX operation to finish" zh="请等待正在进行的INDX操作完成"/>
   <translation tag="Wait until the print finishes" zh="请等待打印完成"/>
   <translation tag="Waiting for %s to finish. One heater at a time." zh="正在等待 %s 完成。一次只能使用一个加热器。"/>
