@@ -479,6 +479,13 @@ void SpoolmanManager::fetch_linked_slot(int backend_index, int slot_index, int s
             });
         },
         [spoolman_id](const MoonrakerError& err) {
+            if (err.type == MoonrakerErrorType::CONNECTION_LOST ||
+                err.type == MoonrakerErrorType::QUEUE_FULL) {
+                // The transport cannot tell us whether Spoolman is available.
+                spdlog::debug("[SpoolmanManager] Deferring spool {} after transport error: {}",
+                              spoolman_id, err.message);
+                return;
+            }
             spdlog::warn("[SpoolmanManager] Failed to fetch Spoolman spool {}: {}", spoolman_id,
                          err.message);
 

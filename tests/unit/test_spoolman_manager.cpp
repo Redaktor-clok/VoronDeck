@@ -264,30 +264,6 @@ TEST_CASE_METHOD(SpoolmanFixture, "SpoolmanManager: set_api resets circuit break
     REQUIRE(TA::cb_open(mgr) == false);
 }
 
-TEST_CASE_METHOD(SpoolmanFixture, "SpoolmanManager: set_consecutive_failures updates count",
-                 "[spoolman]") {
-    auto& mgr = SpoolmanManager::instance();
-
-    TA::set_consecutive_failures(mgr, 3);
-    REQUIRE(TA::consecutive_failures(mgr) == 3);
-
-    TA::set_consecutive_failures(mgr, 0);
-    REQUIRE(TA::consecutive_failures(mgr) == 0);
-}
-
-TEST_CASE_METHOD(SpoolmanFixture, "SpoolmanManager: set_cb_open toggles circuit breaker",
-                 "[spoolman]") {
-    auto& mgr = SpoolmanManager::instance();
-
-    REQUIRE(TA::cb_open(mgr) == false);
-
-    TA::set_cb_open(mgr, true);
-    REQUIRE(TA::cb_open(mgr) == true);
-
-    TA::set_cb_open(mgr, false);
-    REQUIRE(TA::cb_open(mgr) == false);
-}
-
 // ============================================================================
 // Spoolman Availability Gating
 // ============================================================================
@@ -1101,20 +1077,36 @@ TEST_CASE_METHOD(SpoolmanLaneFixture,
     }
 }
 
-// ============================================================================
-// A backend that serves its slots from a cache shows a filing at once
-// (prestonbrown/helixscreen#1653)
-// ============================================================================
+TEST_CASE_METHOD(SpoolmanLaneFixture, "SpoolmanManager: transport failures leave polling enabled",
+                 "[spoolman][lane][breaker]") {
+    helix::test::RegisteredBackend<AmsBackendMock> backend(2);
+    link(*backend, 0, 1);
+    link(*backend, 1, 0);
+    lv_xml_register_subject(
+        nullptr, "printer_has_spoolman",
+        get_printer_state().capabilities_state().subject(helix::Capability::HasSpoolman));
+    auto& mgr = SpoolmanManager::instance();
+    TA::set_consecutive_failures(mgr, 2);
 
-namespace {
+    MoonrakerError err;
+    err.type = GENERATE(MoonrakerErrorType::CONNECTION_LOST, MoonrakerErrorType::QUEUE_FULL,
+                        MoonrakerErrorType::TIMEOUT, MoonrakerErrorType::JSON_RPC_ERROR);
+    err.method = "server.spoolman.proxy";
+    err.message = "request failed";
+    client.fail_next(err.method, err);
+    poll();
 
-/// An AD5X port whose firmware reports a PLA spool in 898989, so the lane's
-/// vendor cache states a colour of its own.
-
-/// The firmware restating the port unchanged, which re-reads it and paints the
-/// cached slot from the lane as every frame does.
-
-} // namespace
+    if (err.type == MoonrakerErrorType::TIMEOUT || err.type == MoonrakerErrorType::JSON_RPC_ERROR) {
+        CHECK(TA::consecutive_failures(mgr) == 3);
+        CHECK(TA::cb_open(mgr));
+    } else {
+        CHECK(TA::consecutive_failures(mgr) == 2);
+        REQUIRE_FALSE(TA::cb_open(mgr));
+        poll();
+        CHECK(TA::consecutive_failures(mgr) == 0);
+        CHECK(helix::ams::lane_sources(backend.lane(0)).spoolman.has_value());
+    }
+}
 
 TEST_CASE_METHOD(SpoolmanLaneFixture,
                  "SpoolmanManager: a fetch that changes nothing on the lane neither repaints nor "
