@@ -1153,20 +1153,20 @@ TEST_CASE_METHOD(MoveTabFixture, "motion: a Z frame landing before its ack is no
     // Z down 10. Klipper can report the new position before acking the G0
     // (a move that waits on a full lookahead buffer), so the frame comes first.
     REQUIRE(panel.handle_jog_button("z_down_large"));
-    REQUIRE(motion.held_relative.size() == 1);
-    REQUIRE(motion.held_relative[0].dz == Catch::Approx(-10.0));
+    REQUIRE(motion.held.size() == 1);
+    REQUIRE(*motion.held[0].target.z == Catch::Approx(2.0));
     get_printer_state().update_from_status(
         {{"gcode_move", {{"gcode_position", {10.0, 10.0, 2.0, 0.0}}}}});
     drain();
-    motion.held_relative[0].on_success();
+    motion.held[0].on_success();
     drain();
 
     // The head is at 2: the readout and every lift start from there.
     CHECK(bed_readout().find("Z 2.00, will lift to 5mm") != std::string::npos);
     panel.park_over_plate();
-    REQUIRE(motion.held.size() == 1);
-    REQUIRE(motion.held[0].target.z.has_value());
-    CHECK(*motion.held[0].target.z == Catch::Approx(12.0));
+    REQUIRE(motion.held.size() == 2);
+    REQUIRE(motion.held[1].target.z.has_value());
+    CHECK(*motion.held[1].target.z == Catch::Approx(12.0));
     set_moonraker_api(&api_);
 }
 

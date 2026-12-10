@@ -1,5 +1,9 @@
 locale: zh
 translations:
+  "Z can't jog below 0mm": "Z 轴无法点动到 0 毫米以下"
+  "Two Tools on One Toolhead": "两个工具共用一个工具头"
+  ? "{} and {} would both print from the same toolhead. This printer gives each toolhead one tool number, so one of them would print from a different toolhead than the one shown. Choose a different toolhead for one of them in Filament Mapping."
+  : "{} 和 {} 被分配到了同一个工具头。每个工具头只能有一个工具编号，因此其中一个工具实际使用的工具头将与界面显示的不符。请在“耗材映射”中为其中一个工具选择其他工具头。"
   "Could not read the selected plate's G-code. Print stopped.": "无法读取所选打印板的 G-code。打印已停止。"
   "Obtaining IP address...": "正在获取 IP 地址…"
   "VoronDeck {} is available ({})": "VoronDeck {} 可用 ({})"

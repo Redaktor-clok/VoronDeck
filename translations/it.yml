@@ -1,5 +1,9 @@
 locale: it
 translations:
+  "Z can't jog below 0mm": "L’asse Z non può scendere sotto 0 mm"
+  "Two Tools on One Toolhead": "Due strumenti su una testina"
+  ? "{} and {} would both print from the same toolhead. This printer gives each toolhead one tool number, so one of them would print from a different toolhead than the one shown. Choose a different toolhead for one of them in Filament Mapping."
+  : "{} e {} sono assegnati alla stessa testina. Ogni testina ha un solo numero di strumento, quindi uno dei due userebbe una testina diversa da quella indicata. In Mappatura filamento, scegli un’altra testina per uno dei due strumenti."
   "Could not read the selected plate's G-code. Print stopped.": "Impossibile leggere il G-code del piatto selezionato. Stampa interrotta."
   "Obtaining IP address...": "Acquisizione indirizzo IP…"
   "VoronDeck {} is available ({})": "VoronDeck {} disponibile ({})"

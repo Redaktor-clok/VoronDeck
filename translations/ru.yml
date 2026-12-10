@@ -1,5 +1,9 @@
 locale: ru
 translations:
+  "Z can't jog below 0mm": "Ось Z нельзя переместить ниже 0 мм"
+  "Two Tools on One Toolhead": "Два инструмента на одной головке"
+  ? "{} and {} would both print from the same toolhead. This printer gives each toolhead one tool number, so one of them would print from a different toolhead than the one shown. Choose a different toolhead for one of them in Filament Mapping."
+  : "Для {} и {} выбрана одна печатающая головка. У каждой головки свой номер инструмента, поэтому для одного из них принтер выберет другую головку. В разделе «Сопоставление филамента» назначьте одному из инструментов другую головку."
   "Obtaining IP address...": "Получение IP-адреса…"
   "All Fans": "Все вентиляторы"
   "Update available": "Доступно обновление"

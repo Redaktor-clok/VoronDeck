@@ -159,6 +159,11 @@ struct ToolMapping {
     bool user_picked = false;
 };
 
+/// Lane the generic print-start sender writes, or -1 when the printer's table
+/// stands. Shared by the sender and collision gate; a guessed seed is not sent.
+[[nodiscard]] int print_start_lane_sent(const ToolMapping& m, const std::vector<int>& pending,
+                                        int pending_backend);
+
 /// Whether a seed may put a tool with no colour match and no usable routed lane
 /// on some other free loaded lane (MatchReason::FREE_LANE_FALLBACK). Refused, the
 /// tool stays on the lane the firmware routes it to, empty or shared, so

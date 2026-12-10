@@ -34,16 +34,21 @@
 
 #include "ui_update_queue.h"
 
+#include "../lvgl_test_fixture.h"
 #include "../test_helpers/backend_user_edit.h"
 #include "ams_backend_mock.h"
 #include "ams_backend_toolchanger.h"
 #include "ams_remap.h"
+#include "ams_tool_map_sync.h"
 #include "ams_types.h"
 #include "config.h"
 #include "filament_op_slot_resolver.h"
+#include "moonraker_error.h"
 #include "toolchanger_addon.h"
 
 #include <functional>
+#include <map>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -175,11 +180,31 @@ class ToolChangerMapProbe : public helix::AmsBackendToolChanger {
     // A dispatch that unwinds on a rejection sends through this form.
     helix::AmsError execute_gcode(const std::string& gcode,
                                   helix::SharedCallback<void()> on_complete,
-                                  helix::SharedCallback<void(const MoonrakerError&)> /*on_error*/,
+                                  helix::SharedCallback<void(const MoonrakerError&)> on_error,
                                   bool /*silent*/) override {
+        if (defer_remaps && gcode.rfind("ASSIGN_TOOL ", 0) == 0) {
+            captured.push_back(gcode);
+            remap_errors.push_back(std::move(on_error));
+            return helix::AmsErrorHelper::success();
+        }
         return execute_gcode(gcode, std::move(on_complete));
     }
 
+    void seed_map(std::vector<int> map) {
+        system_info_.tool_to_slot_map = std::move(map);
+        helix::printer::sync_tool_map_from_forward(system_info_, /*identity_fallback=*/false);
+    }
+
+    bool mapping_ready() const {
+        return remap_ready();
+    }
+    void fail_remap(size_t index, MoonrakerErrorType type) {
+        MoonrakerError error;
+        error.type = type;
+        remap_errors.at(index)(error);
+    }
+    bool defer_remaps = false;
+    std::vector<helix::SharedCallback<void(const MoonrakerError&)>> remap_errors;
     std::vector<std::string> captured;
 };
 
@@ -193,59 +218,50 @@ class ToolChangerMapProbe : public helix::AmsBackendToolChanger {
 // ToolChanger — ASSIGN_TOOL remap, and tool number != slot index
 // =====================================================================
 
-TEST_CASE("ToolChanger default mapping is identity in both directions",
-          "[ams][toolchanger][tool_map]") {
+TEST_CASE_METHOD(LVGLTestFixture, "ToolChanger remap and reset keep both map directions",
+                 "[ams][toolchanger][tool_map]") {
     ToolChangerMapProbe backend(4);
-    auto info = backend.get_system_info();
-
-    REQUIRE(info.total_slots == 4);
-    REQUIRE(info.tool_to_slot_map.size() == 4);
-    for (int i = 0; i < 4; ++i) {
-        CHECK(mapped_tool_of(info, i) == i);
-        CHECK(slot_of_tool(info, i) == i);
-        CHECK(resolve_op_button_slot(info, /*selected_tool=*/i, /*tool_count=*/4) == i);
+    auto identity = [&] {
+        const auto info = backend.get_system_info();
+        REQUIRE(info.total_slots == 4);
+        REQUIRE(info.tool_to_slot_map.size() == 4);
+        for (int i = 0; i < 4; ++i) {
+            CHECK(mapped_tool_of(info, i) == i);
+            CHECK(slot_of_tool(info, i) == i);
+            CHECK(resolve_op_button_slot(info, i, 4) == i);
+        }
+        require_symmetric(info);
+    };
+    identity();
+    int tool = 0, slot = 2;
+    SECTION("direct mapping") {
+        REQUIRE(backend.set_tool_mapping(tool, slot).success());
     }
+    SECTION("slot edit uses the same swap without dropping filament fields") {
+        tool = 3;
+        slot = 1;
+        auto edit = backend.get_slot_info(slot);
+        edit.mapped_tool = tool;
+        edit.material = "PETG";
+        REQUIRE(helix::test::apply_edit(backend, slot, edit).success());
+        CHECK(backend.get_slot_info(slot).material == "PETG");
+    }
+    const auto info = backend.get_system_info();
+    CHECK(slot_of_tool(info, tool) == slot);
+    CHECK(mapped_tool_of(info, slot) == tool);
+    CHECK(slot_of_tool(info, slot) == tool);
+    CHECK(mapped_tool_of(info, tool) == slot);
+    CHECK(resolve_op_button_slot(info, tool, 4) == slot);
     require_symmetric(info);
-}
-
-TEST_CASE("ToolChanger set_tool_mapping moves the lane badge with the map",
-          "[ams][toolchanger][tool_map]") {
-    ToolChangerMapProbe backend(4);
-    REQUIRE(backend.set_tool_mapping(/*tool_number=*/0, /*slot_index=*/2).success());
-
-    auto info = backend.get_system_info();
-    CHECK(slot_of_tool(info, 0) == 2);
-    CHECK(mapped_tool_of(info, 2) == 0); // the half that was never written
-    CHECK(mapped_tool_of(info, 0) == -1);
-    CHECK(slot_of_tool(info, 2) == -1);
-    CHECK(resolve_op_button_slot(info, /*selected_tool=*/0, /*tool_count=*/4) == 2);
-    require_symmetric(info);
-
-    REQUIRE_FALSE(backend.captured.empty());
-    CHECK(backend.captured.back() == "ASSIGN_TOOL TOOL=\"tool T2\" N=0");
-}
-
-TEST_CASE("ToolChanger apply_user_edit remap moves the lane badge with the map",
-          "[ams][toolchanger][tool_map]") {
-    // The AMS slot-edit modal's path into the same remap. It wrote both fields
-    // by hand and evicted neither, so a swap ended with two lanes claiming one
-    // tool number.
-    ToolChangerMapProbe backend(4);
-
-    helix::SlotInfo edit = backend.get_slot_info(1);
-    edit.mapped_tool = 3;
-    REQUIRE(helix::test::apply_edit(backend, 1, edit).success());
-
-    auto info = backend.get_system_info();
-    CHECK(mapped_tool_of(info, 1) == 3);
-    CHECK(slot_of_tool(info, 3) == 1);
-    // Lane 3 lost T3, and T1 lost lane 1.
-    CHECK(mapped_tool_of(info, 3) == -1);
-    CHECK(slot_of_tool(info, 1) == -1);
-    require_symmetric(info);
-
-    REQUIRE_FALSE(backend.captured.empty());
-    CHECK(backend.captured.back() == "ASSIGN_TOOL TOOL=\"tool T1\" N=3");
+    REQUIRE(backend.captured.size() == 1);
+    CHECK(backend.captured[0] == "ASSIGN_TOOL TOOL=\"tool T" + std::to_string(tool) +
+                                     "\" N=1000\n" + "ASSIGN_TOOL TOOL=\"tool T" +
+                                     std::to_string(slot) + "\" N=" + std::to_string(tool) + "\n" +
+                                     "ASSIGN_TOOL TOOL=\"tool T" + std::to_string(tool) +
+                                     "\" N=" + std::to_string(slot));
+    REQUIRE(backend.reset_tool_mappings().success());
+    REQUIRE(backend.captured.size() == 2);
+    identity();
 }
 
 TEST_CASE("ToolChanger apply_user_edit ignores the default mapped_tool (-1)",
@@ -264,23 +280,6 @@ TEST_CASE("ToolChanger apply_user_edit ignores the default mapped_tool (-1)",
     }
     CHECK(backend.get_slot_info(1).mapped_tool == 1);
     require_symmetric(backend.get_system_info());
-}
-
-TEST_CASE("ToolChanger reset_tool_mappings restores identity in both directions",
-          "[ams][toolchanger][tool_map]") {
-    ToolChangerMapProbe backend(4);
-    REQUIRE(backend.set_tool_mapping(0, 2).success());
-    REQUIRE(mapped_tool_of(backend.get_system_info(), 2) == 0);
-
-    REQUIRE(backend.reset_tool_mappings().success());
-
-    auto info = backend.get_system_info();
-    for (int i = 0; i < 4; ++i) {
-        INFO("lane " << i);
-        CHECK(mapped_tool_of(info, i) == i);
-        CHECK(slot_of_tool(info, i) == i);
-    }
-    require_symmetric(info);
 }
 
 TEST_CASE("ToolChanger without klipper-toolchanger has no remap route",
@@ -328,7 +327,9 @@ TEST_CASE("ToolChanger with klipper-toolchanger keeps its remap route",
 
     backend.captured.clear();
     REQUIRE(backend.set_tool_mapping(/*tool_number=*/2, /*slot_index=*/4).success());
-    CHECK(backend.captured.back() == "ASSIGN_TOOL TOOL=\"tool T4\" N=2");
+    CHECK(backend.captured.back() == "ASSIGN_TOOL TOOL=\"tool T2\" N=1000\n"
+                                     "ASSIGN_TOOL TOOL=\"tool T4\" N=2\n"
+                                     "ASSIGN_TOOL TOOL=\"tool T2\" N=4");
 }
 
 TEST_CASE("ToolChanger change_tool takes a SLOT and bypasses the remap",
@@ -430,3 +431,147 @@ namespace {
 // the two translation units don't collide.
 
 } // namespace
+
+namespace {
+// Model ASSIGN_TOOL's deletion by the physical tool's old number. Every target
+// must be vacant before writing, otherwise Klipper's next deletion loses a head.
+std::map<int, int> replay_assignments(const std::vector<std::string>& scripts,
+                                      std::vector<int> tool_numbers) {
+    std::map<int, int> routing;
+    for (size_t slot = 0; slot < tool_numbers.size(); ++slot) {
+        if (tool_numbers[slot] >= 0) {
+            routing[tool_numbers[slot]] = static_cast<int>(slot);
+        }
+    }
+    for (const auto& script : scripts) {
+        std::istringstream lines(script);
+        for (std::string line; std::getline(lines, line);) {
+            INFO(line);
+            REQUIRE(line.rfind("ASSIGN_TOOL TOOL=\"tool T", 0) == 0);
+            const int slot = std::stoi(line.substr(line.find("tool T") + 6));
+            const int number = std::stoi(line.substr(line.find(" N=") + 3));
+            REQUIRE(slot >= 0);
+            REQUIRE(slot < static_cast<int>(tool_numbers.size()));
+            REQUIRE((routing.count(number) == 0 || routing[number] == slot));
+            if (tool_numbers[slot] >= 0) {
+                routing.erase(tool_numbers[slot]);
+            }
+            routing[number] = slot;
+            tool_numbers[slot] = number;
+        }
+    }
+    return routing;
+}
+} // namespace
+
+TEST_CASE_METHOD(LVGLTestFixture,
+                 "ToolChanger swap and cycle reset are collision-free single scripts",
+                 "[ams][toolchanger][tool_map][toolchanger-swap]") {
+    ToolChangerMapProbe backend(4);
+    REQUIRE(backend.set_tool_mapping(0, 1).success());
+    REQUIRE(backend.captured.size() == 1);
+    REQUIRE(backend.set_tool_mapping(1, 2).success());
+    REQUIRE(backend.captured.size() == 2);
+    CHECK(backend.get_tool_mapping() == std::vector<int>{1, 2, 0, 3});
+    require_symmetric(backend.get_system_info());
+    auto routed = replay_assignments(backend.captured, {0, 1, 2, 3});
+    CHECK(routed == std::map<int, int>{{0, 1}, {1, 2}, {2, 0}, {3, 3}});
+
+    REQUIRE(backend.reset_tool_mappings().success());
+    REQUIRE(backend.captured.size() == 3); // Entire reset is ONE request.
+    routed = replay_assignments(backend.captured, {0, 1, 2, 3});
+    CHECK(routed == std::map<int, int>{{0, 0}, {1, 1}, {2, 2}, {3, 3}});
+    require_symmetric(backend.get_system_info());
+    REQUIRE(backend.reset_tool_mappings().success());
+    REQUIRE(backend.set_tool_mapping(0, 0).success());
+    CHECK(backend.captured.size() == 3); // No-op emits nothing.
+}
+
+TEST_CASE_METHOD(LVGLTestFixture,
+                 "ToolChanger parked holders and listed spares are never overwritten",
+                 "[ams][toolchanger][tool_map][toolchanger-swap]") {
+    ToolChangerMapProbe backend(4);
+    backend.seed_map({-1, 1, 2, -1});
+    REQUIRE(backend.set_tool_mapping(1, 0).success());
+    REQUIRE(backend.set_tool_mapping(2, 3).success());
+    REQUIRE(backend.captured.size() == 2);
+    auto routed = replay_assignments(backend.captured, {-1, 1, 2, -1});
+    CHECK(routed == std::map<int, int>{{1, 0}, {2, 3}, {1000, 1}, {1001, 2}});
+    CHECK(backend.get_tool_mapping() == std::vector<int>{-1, 0, 3, -1});
+    require_symmetric(backend.get_system_info());
+    // Even before a status echo, reset must avoid both parked numbers.
+    REQUIRE(backend.reset_tool_mappings().success());
+    routed = replay_assignments(backend.captured, {-1, 1, 2, -1});
+    CHECK(routed == std::map<int, int>{{0, 0}, {1, 1}, {2, 2}, {3, 3}});
+
+    ToolChangerMapProbe listed(2);
+    listed.feed({{"toolchanger", {{"tool_numbers", {0, 1, 1000}}}}});
+    REQUIRE(listed.set_tool_mapping(0, 1).success());
+    REQUIRE(listed.captured.size() == 1);
+    CHECK(listed.captured[0].find("N=1001\n") != std::string::npos);
+}
+
+TEST_CASE_METHOD(LVGLTestFixture,
+                 "ToolChanger rejected or interrupted swaps reconcile before retry",
+                 "[ams][toolchanger][tool_map][toolchanger-swap]") {
+    ToolChangerMapProbe backend(3);
+    backend.defer_remaps = true;
+    REQUIRE(backend.set_tool_mapping(0, 1).success());
+    REQUIRE(backend.get_tool_mapping() == std::vector<int>{1, 0, 2});
+    SECTION("queue refusal restores both directions and retry actually sends") {
+        backend.fail_remap(0, MoonrakerErrorType::QUEUE_FULL);
+        REQUIRE(backend.mapping_ready());
+        CHECK(backend.get_tool_mapping() == std::vector<int>{0, 1, 2});
+        require_symmetric(backend.get_system_info());
+        REQUIRE(backend.set_tool_mapping(0, 1).success());
+        REQUIRE(backend.captured.size() == 2);
+        CHECK(backend.captured[0] == backend.captured[1]);
+    }
+    SECTION("older failure cannot roll back a newer optimistic assignment") {
+        REQUIRE(backend.set_tool_mapping(1, 2).success());
+        backend.fail_remap(0, MoonrakerErrorType::NOT_READY);
+        CHECK_FALSE(backend.mapping_ready());
+        CHECK(backend.get_tool_mapping() == std::vector<int>{1, 2, 0});
+        backend.feed(
+            {{"toolchanger", {{"tool_names", {"T0", "T1", "T2"}}, {"tool_numbers", {0, 1, 2}}}}});
+        backend.fail_remap(1, MoonrakerErrorType::CONNECTION_LOST);
+        CHECK(backend.mapping_ready());
+        CHECK(backend.get_tool_mapping() == std::vector<int>{0, 1, 2});
+    }
+    SECTION("partial script or timeout waits for an authoritative readback") {
+        backend.fail_remap(0, MoonrakerErrorType::TIMEOUT);
+        REQUIRE_FALSE(backend.mapping_ready());
+        CHECK_FALSE(backend.set_tool_mapping(0, 1).success());
+        CHECK_FALSE(backend.reset_tool_mappings().success());
+        CHECK(backend.captured.size() == 1);
+        // Bad or incomplete data cannot certify the optimistic table.
+        backend.feed({{"toolchanger", {{"tool_names", {"T0", "T1"}}, {"tool_numbers", {0}}}}});
+        CHECK_FALSE(backend.mapping_ready());
+        // The script parked T0 and installed T1, then failed: no restart needed.
+        backend.feed({{"toolchanger",
+                       {{"tool_names", {"tool T0", "tool T1", "tool T2"}},
+                        {"tool_numbers", {1000, 0, 2}},
+                        {"tool_number", 1000}}}});
+        REQUIRE(backend.mapping_ready());
+        CHECK(backend.get_tool_mapping() == std::vector<int>{1, -1, 2});
+        CHECK(backend.get_current_slot() == 0);
+        require_symmetric(backend.get_system_info());
+        REQUIRE(backend.reset_tool_mappings().success());
+        auto final = replay_assignments({backend.captured.back()}, {1000, 0, 2});
+        CHECK(final == std::map<int, int>{{0, 0}, {1, 1}, {2, 2}});
+    }
+    SECTION("reconnect listing supersedes stale callback and resolves mounted head") {
+        backend.feed({{"toolchanger",
+                       {{"tool_names", {"T2", "T0", "T1"}},
+                        {"tool_numbers", {1, 2, 0}},
+                        {"tool_number", 2}}}});
+        backend.fail_remap(0, MoonrakerErrorType::CONNECTION_LOST);
+        REQUIRE(backend.mapping_ready());
+        CHECK(backend.get_tool_mapping() == std::vector<int>{1, 2, 0});
+        CHECK(backend.get_current_slot() == 0);
+        // Delta with unchanged names still updates the authoritative map.
+        backend.feed({{"toolchanger", {{"tool_numbers", {2, 0, 1}}}}});
+        CHECK(backend.get_tool_mapping() == std::vector<int>{0, 1, 2});
+        CHECK(backend.get_current_slot() == 2);
+    }
+}

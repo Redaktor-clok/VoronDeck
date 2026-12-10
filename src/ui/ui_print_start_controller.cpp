@@ -790,6 +790,27 @@ helix::PrintStartContext PrintStartController::gather_print_start_context() cons
     } else if (file_facts_) {
         helix::fill_file_context(ctx, *file_facts_);
     }
+    // Match apply_filament_remaps(): it writes only the first requested backend
+    // (or a pending restore's backend), not every chip shown in the mapping UI.
+    auto pending = ams.pending_tool_map_restore();
+    ctx.remap_backend_index = pending.empty() ? 0 : pending.backend_index;
+    for (const auto& m : ctx.mappings) {
+        if (m.mapped_backend >= 0 &&
+            helix::print_start_lane_sent(m, pending.mapping, pending.backend_index) >= 0) {
+            ctx.remap_backend_index = m.mapped_backend;
+            break;
+        }
+    }
+    if (auto* backend = ams.get_backend(ctx.remap_backend_index)) {
+        ctx.lane_answers_to_one_tool = backend->lane_answers_to_one_tool();
+        ctx.tool_remap_ready = backend->remap_ready();
+        ctx.routed_tool_lanes = backend->get_tool_mapping();
+        if (!pending.empty() && pending.backend_index == ctx.remap_backend_index &&
+            pending.matches_type(backend->get_type())) {
+            ctx.pending_backend_index = pending.backend_index;
+            ctx.pending_tool_lanes = pending.mapping;
+        }
+    }
     ctx.fit_machine = helix::current_fit_machine();
     if (!ctx.has_file_facts) {
         ctx.printer_stop.not_run_reason = "no file detail view";
@@ -931,16 +952,6 @@ bool PrintStartController::should_warn_remap_unsupported(const AmsBackend& backe
 }
 
 namespace {
-// Only a lane the user picked, or one auto color matching chose, asks the
-// printer to change. Every other entry is a seed that means "follow the
-// printer", and a seed taken before the printer's table last moved would
-// overwrite it. A free-lane fallback is a guess with no colour behind it, so it
-// never overwrites the printer's table either (prestonbrown/helixscreen#1862).
-bool sends_remap(const helix::ToolMapping& m) {
-    return !m.is_auto && m.mapped_slot >= 0 &&
-           (m.user_picked || m.reason == helix::ToolMapping::MatchReason::COLOR_MATCH);
-}
-
 // True when @p live already holds every lane @p saved restores. A tool unmapped
 // before the print (-1) has no lane to go back to and is never sent, so it
 // matches whatever the live table says.
@@ -969,16 +980,7 @@ bool PrintStartController::apply_filament_remaps() {
     // Copied: the record is replaced below while the send loop still asks it.
     PendingToolMapRestore pending = ams.pending_tool_map_restore();
     const auto lane_for = [&pending](const helix::ToolMapping& m) {
-        if (sends_remap(m)) {
-            return m.mapped_slot;
-        }
-        if (!pending.empty() && !m.is_auto && m.mapped_slot >= 0 &&
-            m.mapped_backend == pending.backend_index && m.tool_index >= 0 &&
-            m.tool_index < static_cast<int>(pending.mapping.size()) &&
-            pending.mapping[static_cast<size_t>(m.tool_index)] == m.mapped_slot) {
-            return m.mapped_slot;
-        }
-        return -1;
+        return helix::print_start_lane_sent(m, pending.mapping, pending.backend_index);
     };
 
     // A pending record goes on even when nothing is asked for: this print's end

@@ -2484,6 +2484,12 @@ class AmsBackend {
      */
     [[nodiscard]] virtual helix::printer::ToolMappingOrigin tool_mapping_origin() const;
 
+    /// True when a lane can answer to only one G-code tool number. Print start
+    /// must refuse two used file tools mapped to that same physical head.
+    [[nodiscard]] virtual bool lane_answers_to_one_tool() const {
+        return false;
+    }
+
     /**
      * @brief Drop a lane's standing user declarations and override record.
      *

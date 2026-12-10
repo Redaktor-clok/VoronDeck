@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -462,10 +463,23 @@ class AmsBackendToolChanger : public AmsSubscriptionBackend {
     [[nodiscard]] AmsError can_set_tool_mapping_locked(int tool_number, int slot_index) const;
     AmsError set_tool_mapping_impl(int tool_number, int slot_index) override;
 
-    /// Point G-code tool @p tool_number at the physical tool named
-    /// @p physical_tool_name, or refuse when this machine has no such command.
-    /// The one emitter, so the refusal cannot be reached around.
-    AmsError assign_tool(const std::string& physical_tool_name, int tool_number);
+    struct ToolAssignment {
+        std::string tool_name;
+        int number;
+    };
+    // Caller holds mutex_; updates both directions of the optimistic map.
+    std::vector<ToolAssignment> plan_tool_assignment_locked(int tool_number, int slot_index);
+    // Send the whole plan as one script so no other request splits a swap.
+    AmsError send_tool_assignments(const std::vector<ToolAssignment>& plan, std::vector<int> before,
+                                   uint64_t generation);
+    void tool_assignment_failed(uint64_t generation, const std::vector<int>& before, bool not_sent);
+    void query_tool_mapping();
+    void parse_tool_listing_locked(const nlohmann::json& data);
+    [[nodiscard]] bool remap_ready() const override;
+
+    [[nodiscard]] bool lane_answers_to_one_tool() const override {
+        return !tool_commands_.present;
+    }
 
     // Tool mapping via klipper-toolchanger ASSIGN_TOOL command
     AmsError reset_tool_mappings() override;
@@ -1062,6 +1076,15 @@ class AmsBackendToolChanger : public AmsSubscriptionBackend {
 
     // Tool changer specific state
     std::vector<std::string> tool_names_; ///< Tool names from discovery
+    // Far outside slicer tool numbers: ASSIGN_TOOL leaves its T<n> command
+    // registered even after a temporary parking number is vacated.
+    static constexpr int kSpareToolNumberBase = 1000;
+    uint64_t remap_generation_ = 0;
+    uint64_t verified_remap_generation_ = 0;
+    bool remap_uncertain_ = false;
+    std::vector<std::string> listed_tool_names_;
+    std::unordered_map<int, int> reported_tool_slots_;
+    std::set<int> reserved_spare_numbers_; // listed or still parked, including unacknowledged sends
 
     // Cached toolchanger state
     bool tools_initialized_{false}; ///< Have we received initial state?

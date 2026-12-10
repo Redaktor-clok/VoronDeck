@@ -143,6 +143,15 @@ struct PrintStartContext {
     /// separate nozzles rather than taking turns in one.
     bool multiple_toolheads = false;
 
+    // The backend the generic remap sender selects, and the same pending
+    // restore it will use. A physical toolhead cannot hold two file numbers.
+    bool lane_answers_to_one_tool = false;
+    bool tool_remap_ready = true;
+    int remap_backend_index = 0;
+    int pending_backend_index = 0;
+    std::vector<int> routed_tool_lanes;
+    std::vector<int> pending_tool_lanes;
+
     // ---- non-AMS aggregate runout fallback ----
     bool runout_enabled = false;
     bool runout_available = false;
@@ -201,6 +210,14 @@ struct MaterialMismatchDetail {
     int loaded_nozzle_max = 0;
     int loaded_bed_temp = 0;
 };
+
+struct SharedLane {
+    int lane;
+    int first_tool;
+    int second_tool;
+};
+[[nodiscard]] std::optional<SharedLane> shared_lane_in(const PrintStartContext& ctx);
+[[nodiscard]] CheckResult gate_shared_lane_remap(const PrintStartContext& ctx);
 
 // ---- pure rules (each is the testable half of one gate) ----
 

@@ -157,6 +157,7 @@ src/printer/ams_backend_indx.cpp
 src/printer/ams_backend_openams.cpp
 src/printer/ams_bypass_policy.cpp
 src/printer/ams_backend_toolchanger.cpp
+src/printer/ams_toolchanger_mapping.cpp
 src/printer/ams_endless_spool.cpp
 src/printer/ams_environment_zone.cpp
 src/printer/ams_runout_grace.cpp
@@ -617,6 +618,7 @@ src/ui/bed_plate_context.cpp
 src/ui/bed_plate_draw.cpp
 src/ui/bed_plate_gesture.cpp
 src/ui/toolhead_move_sender.cpp
+src/ui/ui_motion_jog_limits.cpp
 src/ui/ui_panel_motion.cpp
 src/ui/ui_panel_power.cpp
 src/ui/ui_panel_print_select.cpp

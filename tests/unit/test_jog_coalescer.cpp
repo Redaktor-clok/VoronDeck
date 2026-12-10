@@ -57,24 +57,16 @@ TEST_CASE("JogCoalescer: multi-axis pending flushes as one move", "[jog_coalesce
     CHECK(std::get<AxisMove>(*flush).dz == 0.5);
 }
 
-TEST_CASE("JogCoalescer: error drops pending and goes idle", "[jog_coalescer]") {
+TEST_CASE("JogCoalescer: an error or explicit reset drops pending and goes idle", "[jog_coalescer]") {
     JogCoalescer c;
     REQUIRE(c.on_tap({1.0, 0.0, 0.0}).has_value());
     c.on_tap({5.0, 0.0, 0.0});
-    c.on_error();
+    SECTION("failed command") { c.on_error(); }
+    SECTION("explicit reset") { c.reset(); }
     CHECK_FALSE(c.in_flight());
     CHECK(c.predicted_x(0.0) == 0.0);
     // Next tap sends immediately again
     CHECK(c.on_tap({1.0, 0.0, 0.0}).has_value());
-}
-
-TEST_CASE("JogCoalescer: reset clears everything", "[jog_coalescer]") {
-    JogCoalescer c;
-    c.on_tap({1.0, 0.0, 0.0});
-    c.on_tap({2.0, 0.0, 0.0});
-    c.reset();
-    CHECK_FALSE(c.in_flight());
-    CHECK(c.predicted_x(0.0) == 0.0);
 }
 
 TEST_CASE("JogCoalescer: float-residue reversal nets to idle, no residual flush",
@@ -93,38 +85,21 @@ TEST_CASE("JogCoalescer: float-residue reversal nets to idle, no residual flush"
     CHECK_FALSE(c.in_flight());
 }
 
-TEST_CASE("clamp_jog_delta: clamps target to envelope", "[jog_coalescer]") {
-    // current=195, nothing uncommitted, +10 would hit 205 with max 200 -> +5
-    CHECK_THAT(helix::clamp_jog_delta(195.0, 0.0, 10.0, 0.0, 200.0),
-               Catch::Matchers::WithinAbs(5.0, 1e-9));
-    // Accounts for uncommitted travel: current=190, 5 uncommitted, +10 -> +5
-    CHECK_THAT(helix::clamp_jog_delta(190.0, 5.0, 10.0, 0.0, 200.0),
-               Catch::Matchers::WithinAbs(5.0, 1e-9));
-    // Fully at edge -> 0
-    CHECK(helix::clamp_jog_delta(200.0, 0.0, 1.0, 0.0, 200.0) == 0.0);
-    // Never reverses direction even if predicted overshoots the envelope
-    CHECK(helix::clamp_jog_delta(205.0, 0.0, 1.0, 0.0, 200.0) == 0.0);
-    // Moves away from the edge pass through untouched
-    CHECK_THAT(helix::clamp_jog_delta(200.0, 0.0, -1.0, 0.0, 200.0),
-               Catch::Matchers::WithinAbs(-1.0, 1e-9));
-}
-
-TEST_CASE("clamp_jog_delta: clamps target to the min edge", "[jog_coalescer]") {
-    // Mirror of the max-edge case above. Every assertion there passes min=0.0,
-    // which never binds, so the min branch of std::clamp went unguarded.
-    // current=5, nothing uncommitted, -10 would hit -5 with min 0 -> -5
-    CHECK_THAT(helix::clamp_jog_delta(5.0, 0.0, -10.0, 0.0, 200.0),
-               Catch::Matchers::WithinAbs(-5.0, 1e-9));
-    // Accounts for uncommitted travel: current=10, -5 uncommitted, -10 -> -5
-    CHECK_THAT(helix::clamp_jog_delta(10.0, -5.0, -10.0, 0.0, 200.0),
-               Catch::Matchers::WithinAbs(-5.0, 1e-9));
-    // Fully at edge -> 0
-    CHECK(helix::clamp_jog_delta(0.0, 0.0, -1.0, 0.0, 200.0) == 0.0);
-    // Never reverses direction even if predicted undershoots the envelope
-    CHECK(helix::clamp_jog_delta(-5.0, 0.0, -1.0, 0.0, 200.0) == 0.0);
-    // Moves away from the edge pass through untouched
-    CHECK_THAT(helix::clamp_jog_delta(0.0, 0.0, 1.0, 0.0, 200.0),
-               Catch::Matchers::WithinAbs(1.0, 1e-9));
+TEST_CASE("clamp_jog_delta: travel stops inside the envelope in either direction",
+          "[jog_coalescer]") {
+    for (double direction : {-1.0, 1.0}) {
+        CAPTURE(direction);
+        const double edge = direction < 0 ? 0 : 200;
+        const auto clamp = [&](double distance_from_edge, double queued, double step) {
+            return direction * helix::clamp_jog_delta(edge - direction * distance_from_edge,
+                                                       direction * queued, direction * step, 0, 200);
+        };
+        CHECK(clamp(5, 0, 10) == 5);
+        CHECK(clamp(10, 5, 10) == 5);
+        CHECK(clamp(0, 0, 1) == 0);
+        CHECK(clamp(-5, 0, 1) == 0);
+        CHECK(clamp(0, 0, -1) == -1);
+    }
 }
 
 TEST_CASE("clamp_jog_delta: honours a negative min envelope", "[jog_coalescer]") {

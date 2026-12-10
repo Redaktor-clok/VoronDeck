@@ -75,6 +75,12 @@ class SlotMemoryHelper : public helix::AmsBackendToolChanger {
         return helix::AmsErrorHelper::success();
     }
 
+    helix::AmsError execute_gcode(const std::string& gcode, helix::SharedCallback<void()>,
+                                  helix::SharedCallback<void(const MoonrakerError&)>,
+                                  bool) override {
+        return execute_gcode(gcode);
+    }
+
     /// Re-run discovery exactly as AmsState does on reconnect. This is the wipe.
     void set_tools(int tool_count) {
         std::vector<std::string> names;
@@ -353,7 +359,9 @@ TEST_CASE("An edit that also remaps a tool keeps both", "[ams][toolchanger][slot
     helix::test::spool_states(h, 1, blue_petg_spool());
 
     REQUIRE(h.sent().size() == 1);
-    CHECK(h.sent()[0] == "ASSIGN_TOOL TOOL=\"tool T1\" N=3");
+    CHECK(h.sent()[0] == "ASSIGN_TOOL TOOL=\"tool T3\" N=1000\n"
+                         "ASSIGN_TOOL TOOL=\"tool T1\" N=3\n"
+                         "ASSIGN_TOOL TOOL=\"tool T3\" N=1");
 
     h.set_tools(4);
     CHECK(h.get_slot_info(1).color_rgb == 0x1E5AA8);

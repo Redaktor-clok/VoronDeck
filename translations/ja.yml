@@ -1,5 +1,9 @@
 locale: ja
 translations:
+  "Z can't jog below 0mm": "Z軸は0 mmより下に移動できません"
+  "Two Tools on One Toolhead": "2つのツールに同じヘッドが割り当てられています"
+  ? "{} and {} would both print from the same toolhead. This printer gives each toolhead one tool number, so one of them would print from a different toolhead than the one shown. Choose a different toolhead for one of them in Filament Mapping."
+  : "{} と {} に同じツールヘッドが割り当てられています。各ヘッドに設定できるツール番号は1つだけなので、一方のツールは表示と異なるヘッドで印刷されます。「フィラメントマッピング」でどちらかのツールに別のヘッドを割り当ててください。"
   "Could not read the selected plate's G-code. Print stopped.": "選択したプレートのG-codeを読み込めませんでした。印刷を中止しました。"
   "Obtaining IP address...": "IPアドレスを取得中…"
   "VoronDeck {} is available ({})": "VoronDeck {} が利用可能です ({})"

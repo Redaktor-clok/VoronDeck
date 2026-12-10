@@ -49,18 +49,11 @@ using helix::MotionLayout;
 TEST_CASE("jog steps: distances sort ascending and duplicates merge", "[motion-layout]") {
     // The shipped table: Coarse inner repeats Fine outer, Turbo inner Coarse outer.
     const auto steps = helix::unique_sorted_steps({0.1f, 1.0f, 1.0f, 10.0f, 10.0f, 50.0f});
-    REQUIRE(steps.size() == 4);
-    CHECK(steps[0] == Catch::Approx(0.1f));
-    CHECK(steps[1] == Catch::Approx(1.0f));
-    CHECK(steps[2] == Catch::Approx(10.0f));
-    CHECK(steps[3] == Catch::Approx(50.0f));
+    CHECK(steps == std::vector<float>{0.1f, 1.0f, 10.0f, 50.0f});
 
     // Out of order in, ascending out; a keypad float a hair off still merges.
     const auto messy = helix::unique_sorted_steps({100.0f, 25.0f, 0.1f, 0.1000001f, 25.0005f});
-    REQUIRE(messy.size() == 3);
-    CHECK(messy[0] == Catch::Approx(0.1f));
-    CHECK(messy[1] == Catch::Approx(25.0f));
-    CHECK(messy[2] == Catch::Approx(100.0f));
+    CHECK(messy == std::vector<float>{0.1f, 25.0f, 100.0f});
 
     // Distinct steps 0.01mm apart both survive.
     CHECK(helix::unique_sorted_steps({0.05f, 0.06f}).size() == 2);
@@ -101,13 +94,11 @@ TEST_CASE("jog buttons: user_data names decode", "[motion-layout]") {
     CHECK(y->sign == 1);
 
     // X and Y take plus/minus, Z takes up/down; nothing else decodes.
-    CHECK_FALSE(helix::parse_jog_button("x_up_step"));
-    CHECK_FALSE(helix::parse_jog_button("z_plus_step"));
-    CHECK_FALSE(helix::parse_jog_button("e_plus_step"));
-    CHECK_FALSE(helix::parse_jog_button("x_plus_huge"));
-    CHECK_FALSE(helix::parse_jog_button("x_plus"));
-    CHECK_FALSE(helix::parse_jog_button("xx_plus_step"));
-    CHECK_FALSE(helix::parse_jog_button(""));
+    for (auto invalid : {"x_up_step", "z_plus_step", "e_plus_step", "x_plus_huge", "x_plus",
+                         "xx_plus_step", ""}) {
+        CAPTURE(invalid);
+        CHECK_FALSE(helix::parse_jog_button(invalid));
+    }
     CHECK_FALSE(helix::parse_jog_button(nullptr));
 }
 
@@ -143,7 +134,7 @@ TEST_CASE_METHOD(HelixTestFixture, "motion layout setting defaults to the pad an
 
 namespace {
 
-/// Records every relative move and home, acking at once.
+/// Record travel independent of the G-code positioning mode.
 class RecordingMotionAPI : public MoonrakerMotionAPI {
   public:
     using MoonrakerMotionAPI::MoonrakerMotionAPI;
@@ -153,6 +144,16 @@ class RecordingMotionAPI : public MoonrakerMotionAPI {
     void move_relative(double dx, double dy, double dz, double, double, SuccessCallback on_success,
                        ErrorCallback) override {
         moves.push_back({dx, dy, dz});
+        if (on_success)
+            on_success();
+    }
+    void move_to(const helix::AxisTarget& target, double, double, SuccessCallback on_success,
+                 ErrorCallback, std::optional<double> start_z) override {
+        REQUIRE(target.z.has_value());
+        REQUIRE(start_z.has_value());
+        REQUIRE_FALSE(target.x.has_value());
+        REQUIRE_FALSE(target.y.has_value());
+        moves.push_back({0.0, 0.0, *target.z - *start_z});
         if (on_success)
             on_success();
     }

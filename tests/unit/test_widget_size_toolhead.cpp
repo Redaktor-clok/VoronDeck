@@ -110,11 +110,13 @@ struct ToolheadFixture : public LVGLUITestFixture {
         lv_subject_set_int(motion().get_live_velocity_subject(), mm_s);
         drain();
     }
-    /// Centimillimetres, as the printer state stores them.
+    /// Centimillimetres, as the printer state stores them. Z is set in G-code space too,
+    /// with no offset between the two.
     void set_position(int x, int y, int z) {
         lv_subject_set_int(motion().get_position_x_subject(), x);
         lv_subject_set_int(motion().get_position_y_subject(), y);
         lv_subject_set_int(motion().get_position_z_subject(), z);
+        lv_subject_set_int(motion().get_gcode_position_z_subject(), z);
         drain();
     }
     void set_live_position(int x, int y, int z) {
@@ -1145,7 +1147,9 @@ TEST_CASE_METHOD(PresetFixture, "toolhead presets: Z up adds the step to the cur
     build_tall(h);
     tap_slot(h, 0);
     INFO(all_scripts());
-    CHECK(all_scripts().find("Z30") != std::string::npos);
+    // Relative: an absolute target from a stale-low Z would descend.
+    CHECK(all_scripts().find("G91") != std::string::npos);
+    CHECK(all_scripts().find("Z10") != std::string::npos);
 }
 
 TEST_CASE_METHOD(PresetFixture, "toolhead presets: unhomed, the moving slots are inert",

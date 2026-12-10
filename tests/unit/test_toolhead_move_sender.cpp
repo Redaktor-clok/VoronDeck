@@ -93,7 +93,7 @@ TEST_CASE_METHOD(SenderFixture, "move sender: a delta after a pending target dis
                  "[move_sender]") {
     REQUIRE(sender_.send_target(&api_, xy(10, 10), bounds_xyz(), 5.0));
     REQUIRE(sender_.send_target(&api_, xy(20, 20), bounds_xyz(), 5.0));
-    REQUIRE(sender_.send_delta(&api_, AxisMove{1.0, 0.0, 0.0}));
+    REQUIRE(sender_.send_delta(&api_, AxisMove{1.0, 0.0, 0.0}, 5.0));
 
     ack(0);
     CHECK(held().size() == 1);
@@ -162,7 +162,7 @@ TEST_CASE_METHOD(SenderFixture, "move sender: the next target starts at the in-f
 
 TEST_CASE_METHOD(SenderFixture, "move sender: no API sends nothing", "[move_sender]") {
     CHECK_FALSE(sender_.send_target(nullptr, xy(10, 10), bounds_xyz(), 5.0));
-    CHECK_FALSE(sender_.send_delta(nullptr, AxisMove{1.0, 0.0, 0.0}));
+    CHECK_FALSE(sender_.send_delta(nullptr, AxisMove{1.0, 0.0, 0.0}, 5.0));
     CHECK_FALSE(sender_.coalescer().in_flight());
 }
 
@@ -182,4 +182,21 @@ TEST_CASE_METHOD(SenderFixture, "move sender: a coalesced move is dropped once m
     may_flush_ = true;
     REQUIRE(sender_.send_target(&api_, xy(30, 30), bounds_xyz(), 5.0));
     CHECK(held().size() == 2);
+}
+
+TEST_CASE_METHOD(SenderFixture, "move sender: downward Z survives an early ACK and stale status",
+                 "[move_sender]") {
+    REQUIRE(sender_.send_delta(&api_, AxisMove{0, 0, -10}, 12));
+    REQUIRE(held().at(0).target.z == 2);
+    ack(0);
+    CHECK(sender_.target_start_z(12) == 2);
+    CHECK(helix::z_jog_below_floor(sender_.target_start_z(12), -10));
+    REQUIRE(sender_.send_delta(&api_, AxisMove{0, 0, -10}, 12));
+    REQUIRE(held().at(1).target.z == 0);
+    MoonrakerError error;
+    held()[1].on_error(error);
+    drain();
+    CHECK(sender_.target_start_z(12) == 2);
+    sender_.forget_commanded_z();
+    CHECK(sender_.target_start_z(12) == 12);
 }

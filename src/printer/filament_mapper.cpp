@@ -13,6 +13,22 @@
 
 namespace helix {
 
+int print_start_lane_sent(const ToolMapping& m, const std::vector<int>& pending,
+                          int pending_backend) {
+    if (m.is_auto || m.mapped_slot < 0) {
+        return -1;
+    }
+    if (m.user_picked || m.reason == ToolMapping::MatchReason::COLOR_MATCH) {
+        return m.mapped_slot;
+    }
+    if (pending_backend >= 0 && m.mapped_backend == pending_backend && m.tool_index >= 0 &&
+        m.tool_index < static_cast<int>(pending.size()) &&
+        pending[static_cast<size_t>(m.tool_index)] == m.mapped_slot) {
+        return m.mapped_slot;
+    }
+    return -1;
+}
+
 std::string FilamentMapper::format_slot_label(const AvailableSlot& slot) {
     std::string label =
         helix::ui::lane_label(slot.noun, slot.unit_display_name, slot.local_slot_index);

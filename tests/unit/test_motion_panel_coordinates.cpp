@@ -69,13 +69,13 @@ TEST_CASE("keypad params seed the commanded value and bound by the envelope", "[
     CHECK(x->max_value == Catch::Approx(350.0f));
     CHECK_FALSE(x->allow_negative);
 
-    // Z's minimum is below zero, so negative input is allowed there.
+    // Even after a below-zero calibration the manual keypad starts at the floor.
     const auto z = helix::keypad_params_for_axis(bounds, helix::Axis::Z, -1.25);
     REQUIRE(z.has_value());
-    CHECK(z->seed == Catch::Approx(-1.25f));
-    CHECK(z->min_value == Catch::Approx(-5.0f));
+    CHECK(z->seed == Catch::Approx(0.0f));
+    CHECK(z->min_value == Catch::Approx(0.0f));
     CHECK(z->max_value == Catch::Approx(200.0f));
-    CHECK(z->allow_negative);
+    CHECK_FALSE(z->allow_negative);
 
     // Y has no known envelope: an absolute move would have nothing to clamp
     // against, so there is nothing to open a keypad with.
@@ -207,7 +207,7 @@ TEST_CASE_METHOD(LVGLUITestFixture, "motion bounds follow the gcode origin, not 
         get_printer_state().motion_state().get_gcode_axis_bounds(), helix::Axis::Z, 274.94);
     REQUIRE(params.has_value());
     CHECK(params->max_value == Catch::Approx(274.94f));
-    CHECK(params->min_value == Catch::Approx(-0.06f));
+    CHECK(params->min_value == Catch::Approx(0.0f));
 
     // A +1 jog from 274.5 clamps to the 0.44 left before the ceiling.
     MoonrakerClientMock client{MoonrakerClientMock::PrinterType::VORON_24};

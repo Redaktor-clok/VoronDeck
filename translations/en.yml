@@ -1,5 +1,9 @@
 locale: en
 translations:
+  "Z can't jog below 0mm": "Z can't jog below 0mm"
+  "Two Tools on One Toolhead": "Two Tools on One Toolhead"
+  ? "{} and {} would both print from the same toolhead. This printer gives each toolhead one tool number, so one of them would print from a different toolhead than the one shown. Choose a different toolhead for one of them in Filament Mapping."
+  : "{} and {} would both print from the same toolhead. This printer gives each toolhead one tool number, so one of them would print from a different toolhead than the one shown. Choose a different toolhead for one of them in Filament Mapping."
   "Obtaining IP address...": "Obtaining IP address..."
   "VoronDeck {} is available ({})": "VoronDeck {} is available ({})"
   "Open updates": "Open updates"
