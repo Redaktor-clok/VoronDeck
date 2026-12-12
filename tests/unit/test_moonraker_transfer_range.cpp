@@ -285,9 +285,11 @@ constexpr size_t kWireSlack = 512 * 1024;
 
 } // namespace
 
-TEST_CASE("partial download clamps a Range-ignoring 200 body", "[api][transfer][range]") {
+TEST_CASE("partial download returns the prefix for 200 and 206", "[api][transfer][range]") {
     const std::string payload = make_payload(kPayloadSize);
-    RangeResponder server(/*honour_range=*/false, payload);
+    const bool honour = GENERATE(true, false);
+    CAPTURE(honour);
+    RangeResponder server(honour, payload);
     TransferHarness harness(server.base_url());
 
     const auto out = await([&](auto ok, auto err) {
@@ -336,57 +338,19 @@ TEST_CASE("tail download clamps a Range-ignoring 200 body to the last bytes",
     REQUIRE(out.body == payload.substr(payload.size() - kTailBytes));
 }
 
-TEST_CASE("a retried range discards bytes from the interrupted response",
-          "[api][transfer][range]") {
-    bool honour_range = false;
-    size_t drop_after = 1;
-    SECTION("206 interrupted inside the range") {
-        honour_range = true;
-        drop_after = 2;
-    }
-    SECTION("200 interrupted inside the range") {
-        honour_range = false;
-        drop_after = 4;
-    }
-    SECTION("200 interrupted before the offset") {
-        honour_range = false;
-        drop_after = 1;
-    }
-    RangeResponder server(honour_range, "ABCDEFGHIJ", drop_after);
-    TransferHarness harness(server.base_url());
-    const auto out = await([&](auto ok, auto err) {
-        harness.api->download_file_range("gcodes", "a.gcode.3mf", 2, 5, ok, err);
-    });
-    REQUIRE(out.ok);
-    CHECK(out.body == "CDEFG");
-}
-
-TEST_CASE("range-honouring 206 responses pass through unclamped", "[api][transfer][range]") {
-    const std::string payload = make_payload(kPayloadSize);
-    RangeResponder server(/*honour_range=*/true, payload);
-    TransferHarness harness(server.base_url());
-
-    const auto out = await([&](auto ok, auto err) {
-        harness.api->download_file_partial("gcodes", "some_file.gcode", kPartialBytes, ok, err);
-    });
-
-    REQUIRE(out.ok);
-    REQUIRE(out.body.size() == kPartialBytes);
-    REQUIRE(out.body == payload.substr(0, kPartialBytes));
-}
-
 TEST_CASE("a ranged download returns the bytes at the offset whether or not the server slices",
           "[api][transfer][range]") {
     const std::string payload = make_payload(kPayloadSize);
     const bool honour = GENERATE(true, false);
-    CAPTURE(honour);
-    RangeResponder server(honour, payload);
+    // Both offsets are off the 256-byte payload period. Interrupt either before
+    // the requested bytes (200 only) or inside them, then retry from the start.
+    const uint64_t offset = GENERATE(uint64_t{12345}, uint64_t{40001});
+    const size_t mode = GENERATE(0u, 1u, 2u);
+    const size_t drop = mode == 2 ? (honour ? 2 : offset + 2) : mode;
+    CAPTURE(honour, offset, drop);
+    RangeResponder server(honour, payload, drop);
     TransferHarness harness(server.base_url());
 
-    // Offsets off the payload's 256-byte period, one inside the first body
-    // chunk and one several chunks in, so a skipped or misplaced skip shows.
-    const uint64_t offset = GENERATE(uint64_t{12345}, uint64_t{40001});
-    CAPTURE(offset);
     const auto out = await([&](auto ok, auto err) {
         harness.api->download_file_range("gcodes", "a.gcode.3mf", offset, 3000, ok, err);
     });
