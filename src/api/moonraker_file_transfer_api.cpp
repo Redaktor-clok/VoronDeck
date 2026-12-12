@@ -116,17 +116,17 @@ void submit_bounded_get(const std::string& url, const std::string& path, uint64_
         // this slow-lane worker for the full transfer.
         std::string body;
         uint64_t skip = 0;
-        bool first_chunk = true;
-        req->http_cb = [&req, &body, &skip, &first_chunk, offset,
-                        len](HttpMessage* msg, http_parser_state state, const char* data,
-                             size_t size) {
-            if (state != HP_BODY || data == nullptr || size == 0) {
+        req->http_cb = [&req, &body, &skip, offset, len](HttpMessage* msg, http_parser_state state,
+                                                         const char* data, size_t size) {
+            if (state == HP_HEADERS_COMPLETE) {
+                // libhv reuses the callback on retry. Each response starts at its
+                // own first byte and may handle Range differently.
+                body.clear();
+                skip = static_cast<HttpResponse*>(msg)->status_code == HTTP_STATUS_OK ? offset : 0;
                 return;
             }
-            if (first_chunk) {
-                first_chunk = false;
-                // The client parses responses, so the message is one.
-                skip = static_cast<HttpResponse*>(msg)->status_code == HTTP_STATUS_OK ? offset : 0;
+            if (state != HP_BODY || data == nullptr || size == 0) {
+                return;
             }
             if (skip >= size) {
                 skip -= size;

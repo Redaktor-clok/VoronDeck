@@ -271,6 +271,11 @@ PluginBackend make_app_backend() {
             HttpRequest* r = req.get();
             req->http_cb = [r, out, max_body](HttpMessage*, http_parser_state state,
                                               const char* data, size_t size) {
+                if (state == HP_HEADERS_COMPLETE) {
+                    // A retry starts a new response with its own byte budget.
+                    out->clear();
+                    return;
+                }
                 if (state != HP_BODY || data == nullptr || size == 0)
                     return;
                 if (out->size() >= max_body) { // keep the cancel armed on every later chunk

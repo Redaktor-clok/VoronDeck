@@ -73,8 +73,8 @@ std::string to_lower(std::string s) {
 /// (200) - the two server behaviours a transfer has to survive.
 class RangeResponder {
   public:
-    RangeResponder(bool honour_range, const std::string& body)
-        : body_(body), honour_range_(honour_range) {
+    RangeResponder(bool honour_range, const std::string& body, size_t drop_first_after = 0)
+        : body_(body), honour_range_(honour_range), drop_first_after_(drop_first_after) {
         listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
         REQUIRE(listen_fd_ >= 0);
         int reuse = 1;
@@ -200,6 +200,12 @@ class RangeResponder {
             return;
         }
 
+        // Keep the advertised Content-Length, but close the first connection early.
+        if (drop_first_after_ != 0) {
+            content.resize(std::min(content.size(), drop_first_after_));
+            drop_first_after_ = 0;
+        }
+
         // Body in chunks, counting what actually left: a client hangup makes
         // send fail once the socket buffers fill or the peer resets, so
         // content_written() measures the bytes the client let cross.
@@ -217,6 +223,7 @@ class RangeResponder {
 
     std::string body_;
     bool honour_range_;
+    size_t drop_first_after_;
     int listen_fd_ = -1;
     int port_ = 0;
     std::atomic<size_t> content_written_{0};
@@ -327,6 +334,31 @@ TEST_CASE("tail download clamps a Range-ignoring 200 body to the last bytes",
     REQUIRE(out.ok);
     REQUIRE(out.body.size() == kTailBytes);
     REQUIRE(out.body == payload.substr(payload.size() - kTailBytes));
+}
+
+TEST_CASE("a retried range discards bytes from the interrupted response",
+          "[api][transfer][range]") {
+    bool honour_range = false;
+    size_t drop_after = 1;
+    SECTION("206 interrupted inside the range") {
+        honour_range = true;
+        drop_after = 2;
+    }
+    SECTION("200 interrupted inside the range") {
+        honour_range = false;
+        drop_after = 4;
+    }
+    SECTION("200 interrupted before the offset") {
+        honour_range = false;
+        drop_after = 1;
+    }
+    RangeResponder server(honour_range, "ABCDEFGHIJ", drop_after);
+    TransferHarness harness(server.base_url());
+    const auto out = await([&](auto ok, auto err) {
+        harness.api->download_file_range("gcodes", "a.gcode.3mf", 2, 5, ok, err);
+    });
+    REQUIRE(out.ok);
+    CHECK(out.body == "CDEFG");
 }
 
 TEST_CASE("range-honouring 206 responses pass through unclamped", "[api][transfer][range]") {
