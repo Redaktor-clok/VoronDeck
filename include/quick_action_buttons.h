@@ -56,7 +56,8 @@ class QuickActionButtons {
 
     /// Run slot @p index (0-3). Raises the run confirmation when the Safety
     /// setting asks for one; @p owner scopes that dialog's callbacks.
-    void execute(size_t index, IMoonrakerAPI* api, const LifetimeToken& owner);
+    void execute(size_t index, PrinterState& printer_state, IMoonrakerAPI* api,
+                 const LifetimeToken& owner);
 
   private:
     void refresh();

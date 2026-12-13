@@ -576,6 +576,7 @@ src/ui/ui_maintenance_overlay.cpp
 src/ui/ui_manual_pull_prompt.cpp
 src/ui/ui_markdown.cpp
 src/ui/ui_modal.cpp
+src/ui/ui_modal_messages.cpp
 src/ui/ui_nav_backdrop.cpp
 src/ui/ui_nav_manager.cpp
 src/ui/ui_nav_panel_registry.cpp

@@ -7,7 +7,6 @@
 #include "ui_modal.h"
 #include "ui_toast_manager.h"
 
-#include "app_globals.h"
 #include "format_utils.h"
 #include "led/led_controller.h"
 #include "lvgl.h"
@@ -177,7 +176,8 @@ void QuickActionButtons::refresh() {
     lv_subject_set_int(&header_visible_, row2_visible ? 0 : 1);
 }
 
-void QuickActionButtons::execute(size_t index, IMoonrakerAPI* api, const LifetimeToken& owner) {
+void QuickActionButtons::execute(size_t index, PrinterState& printer_state, IMoonrakerAPI* api,
+                                 const LifetimeToken& owner) {
     if (index >= slots_.size()) {
         spdlog::warn("[QuickActionButtons] Invalid macro index: {}", index);
         return;
@@ -214,7 +214,7 @@ void QuickActionButtons::execute(size_t index, IMoonrakerAPI* api, const Lifetim
     run_req.confirm_plain_run = SafetySettingsManager::instance().get_macro_require_confirmation();
     run_req.saved_values = MacroParamDefaults::instance().get(info.get_macro()).values;
     run_req.job_holds_machine =
-        job_holds_machine(get_printer_state().print_state().get_print_lifecycle());
+        job_holds_machine(printer_state.print_state().get_print_lifecycle());
     run_req.print_control = StandardMacros::instance().is_print_control_macro(info.get_macro());
     const MacroRunDecision decision = decide_macro_run(cached, run_req);
     if (decision.action == MacroRunAction::ConfirmHeldJob) {

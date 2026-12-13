@@ -1270,7 +1270,8 @@ void ControlsPanel::on_macro(lv_event_t* e) {
     if (index_str) {
         size_t index = strtoul(index_str, nullptr, 10);
         auto& panel = get_global_controls_panel();
-        panel.quick_actions_.execute(index, panel.api_, panel.object_lifetime_.token());
+        panel.quick_actions_.execute(index, panel.printer_state_, panel.api_,
+                                     panel.object_lifetime_.token());
     }
     LVGL_SAFE_EVENT_CB_END();
 }

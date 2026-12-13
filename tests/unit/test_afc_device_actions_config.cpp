@@ -76,13 +76,13 @@ class AmsBackendAfcConfigHelper {
         return AfcTestAccess::macro_vars_config(backend).get();
     }
 
-    static void create_configs(AmsBackendAfc& backend) {
-        AfcTestAccess::afc_config(backend) = std::make_unique<AfcConfigManager>(nullptr);
-        AfcTestAccess::macro_vars_config(backend) = std::make_unique<AfcConfigManager>(nullptr);
+    static void create_configs(AmsBackendAfc& backend, IMoonrakerAPI* api = nullptr) {
+        AfcTestAccess::afc_config(backend) = std::make_unique<AfcConfigManager>(api);
+        AfcTestAccess::macro_vars_config(backend) = std::make_unique<AfcConfigManager>(api);
     }
 
-    static void load_test_configs(AmsBackendAfc& backend) {
-        create_configs(backend);
+    static void load_test_configs(AmsBackendAfc& backend, IMoonrakerAPI* api = nullptr) {
+        create_configs(backend, api);
         AfcTestAccess::afc_config(backend)->load_from_string(kSampleAfcCfg, "AFC/AFC.cfg");
         AfcTestAccess::macro_vars_config(backend)->load_from_string(kSampleMacroVarsCfg,
                                                                     "AFC/AFC_Macro_Vars.cfg");
@@ -418,12 +418,12 @@ TEST_CASE("Execute macro var slider modifies config", "[ams][afc][device_actions
         const std::string file = "AFC/AFC.cfg";
         const std::string edited = std::string(kSampleAfcCfg) + "# external edit\n";
         api.set_config_files({{file, edited}});
-        auto& cfg = AfcTestAccess::afc_config(backend);
-        cfg = std::make_unique<AfcConfigManager>(&api);
-        cfg->load_from_string(kSampleAfcCfg, file);
+        AmsBackendAfcConfigHelper::load_test_configs(backend, &api);
+        auto* cfg = AmsBackendAfcConfigHelper::get_afc_config(backend);
         REQUIRE(backend.execute_device_action("purge_length", std::any(150.0f)).success());
         std::string disk;
-        api.transfers().download_file("config", file, [&](const std::string& data) { disk = data; }, {});
+        api.transfers().download_file("config", file, [&](const std::string& data) { disk = data; },
+                                      {});
         CHECK(disk.find("# external edit") != std::string::npos);
         CHECK(disk.find("purge_length: 150") != std::string::npos);
         CHECK(cfg->parser().get_float("AFC_poop", "purge_length") == Catch::Approx(150.0f));
