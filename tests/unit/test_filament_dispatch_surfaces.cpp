@@ -53,7 +53,9 @@
 #include "moonraker_client_mock.h"
 #include "printer_discovery.h"
 #include "printer_state.h"
+#include "scope_exit.h"
 #include "standard_macros.h"
+#include "tool_state.h"
 
 #include <initializer_list>
 #include <map>
@@ -279,6 +281,48 @@ TEST_CASE_METHOD(DispatchSurfaceFixture,
     REQUIRE(pending_execute);
     pending_execute({});
     CHECK(ran);
+}
+
+TEST_CASE_METHOD(DispatchSurfaceFixture, "Filament macros check the mounted tool at send time",
+                 "[filament][dispatch][wiring][tool]") {
+    const bool load = GENERATE(false, true);
+    enum class ToolChange { None, DuringPrompt, DuringHoming };
+    const auto change =
+        GENERATE(ToolChange::None, ToolChange::DuringPrompt, ToolChange::DuringHoming);
+    CAPTURE(load, static_cast<int>(change));
+    configure_filament_macros();
+    auto& tools = helix::ToolState::instance();
+    tools.init_subjects(false);
+    helix::ScopeExit cleanup([&tools]() { tools.deinit_subjects(); });
+    helix::ToolTopology topology;
+    topology.tool_count = 2;
+    topology.active_tool = 0;
+    tools.set_ams_topology(topology);
+    REQUIRE(tools.active_tool_index() == 0);
+
+    helix::ui::FilamentOpSurface surface;
+    surface.expected_tool = 0;
+    surface.param_policy = ParamPolicy::Prompt;
+    surface.before_macro = [&](helix::SharedCallback<void()> send,
+                               helix::SharedCallback<void(const MoonrakerError&)>) {
+        if (change == ToolChange::DuringHoming) {
+            tools.set_backend_active_tool(1);
+        }
+        send();
+    };
+    if (load) {
+        helix::ui::execute_filament_load(nullptr, 0, surface);
+    } else {
+        helix::ui::execute_filament_unload(nullptr, 0, true, surface);
+    }
+    REQUIRE(pending_execute);
+    if (change == ToolChange::DuringPrompt) {
+        tools.set_backend_active_tool(1);
+    }
+    pending_execute({});
+    helix::ui::UpdateQueue::instance().drain();
+    CHECK(gcode_sent_containing(load ? "LOAD_FILAMENT" : "UNLOAD_FILAMENT") ==
+          (change == ToolChange::None));
 }
 
 TEST_CASE_METHOD(DispatchSurfaceFixture,

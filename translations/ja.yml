@@ -1,5 +1,7 @@
 locale: ja
 translations:
+  Run Macro During Print?: '印刷中にマクロを実行しますか？'
+  A print is on the bed. {} may move the toolhead into it. Run it?: 'ベッド上に印刷物があります。{} はツールヘッドを印刷物に接触させる可能性があります。実行しますか？'
   "Tool Mapping Unavailable": "ツールの割り当てを確認できません"
   "Wait for the printer's tool mapping to refresh, then try again.": "プリンターがツールの割り当てを更新するまで待ってから、もう一度お試しください。"
   "Z can't jog below 0mm": "Z軸は0 mmより下に移動できません"
@@ -2312,6 +2314,7 @@ translations:
   Motors disabled: モーターを無効化しました
   Motors stay on while a print is active: 印刷中はモーターを停止できません
   Mount: 装着
+  "Mount the selected tool and retry the filament operation.": "選択したツールを取り付けてから、フィラメント操作をやり直してください。"
   Mount tool: 'ツールを装着'
   Mount which tool?: 'どのツールを装着しますか？'
   Mount...: '装着...'

@@ -140,10 +140,17 @@ constexpr const char* kNozzleParams[] = {
     "EXTRUDER_TEMP", "EXTRUDER", "HOTEND_TEMP",         "HOTEND",
     "NOZZLE_TEMP",   "NOZZLE",   "EXTRUDER_TEMPERATURE"};
 
+constexpr const char* kChamberParams[] = {"CHAMBER_TEMP", "CHAMBER", "CHAMBER_TEMPERATURE"};
+
 template <size_t N>
-std::string first_known(const std::vector<std::string>& params, const char* const (&names)[N]) {
+std::string first_known(const std::vector<MacroParam>& params, const char* const (&names)[N],
+                        bool required_only = false) {
     for (const char* name : names) {
-        if (std::find(params.begin(), params.end(), name) != params.end()) {
+        const auto it = std::find_if(params.begin(), params.end(), [&](const MacroParam& param) {
+            return param.name == name && !param.is_variable &&
+                   (!required_only || param.default_kind == MacroDefaultKind::Absent);
+        });
+        if (it != params.end()) {
             return name;
         }
     }
@@ -164,6 +171,7 @@ MachineMacros pick_machine_macros(const std::vector<std::string>& start_candidat
             m.start = name;
             m.start_bed_param = first_known(*params, kBedParams);
             m.start_nozzle_param = first_known(*params, kNozzleParams);
+            m.start_chamber_param = first_known(*params, kChamberParams, true);
             break;
         }
     }
@@ -186,6 +194,9 @@ std::string start_macro_call(const MachineMacros& m, int bed_temp, int nozzle_te
     }
     if (!m.start_nozzle_param.empty()) {
         call += fmt::format(" {}={}", m.start_nozzle_param, nozzle_temp);
+    }
+    if (!m.start_chamber_param.empty()) {
+        call += fmt::format(" {}=0", m.start_chamber_param);
     }
     return call;
 }

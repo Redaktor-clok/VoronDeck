@@ -89,12 +89,13 @@ class ActionRecorder {
 /// back the raw pointer — the controller resolves its backend through
 /// AmsState::instance().get_backend(), so the mock must live there, not beside
 /// the fixture. Same idiom as test_ams_bypass_preflight_wiring.cpp.
-class BypassToggleFixture : public LVGLTestFixture {
+template<class Backend>
+class BypassToggleFixtureOf : public LVGLTestFixture {
   public:
-    helix::test::ChainingMockBackend* backend = nullptr;
+    Backend* backend = nullptr;
     BypassToggleController controller;
 
-    BypassToggleFixture() {
+    BypassToggleFixtureOf() {
         // PrinterState's subjects first — AmsState's init_subjects() observers
         // the print_state_enum subject, and the controller reads it raw. Same
         // order as test_abort_manager.cpp.
@@ -102,14 +103,14 @@ class BypassToggleFixture : public LVGLTestFixture {
         auto& ams = AmsState::instance();
         ams.init_subjects(false);
 
-        auto owned = std::make_unique<helix::test::ChainingMockBackend>(4);
+        auto owned = std::make_unique<Backend>(4);
         backend = owned.get();
         backend->set_operation_delay(0);
         ams.set_backend(std::move(owned));
         REQUIRE(backend->start());
     }
 
-    ~BypassToggleFixture() override {
+    ~BypassToggleFixtureOf() override {
         controller.cancel_pending();
         // Join any in-flight simulated op BEFORE detaching: the mock's threads
         // must not outlive the backend AmsState owns.
@@ -122,6 +123,8 @@ class BypassToggleFixture : public LVGLTestFixture {
         AmsState::instance().set_backend(nullptr);
     }
 };
+
+using BypassToggleFixture = BypassToggleFixtureOf<helix::test::ChainingMockBackend>;
 
 } // namespace
 
@@ -182,6 +185,39 @@ TEST_CASE("bypass toggle: standby allows enable/disable", "[ams][bypass-home]") 
 
     fx.controller.toggle();
     CHECK_FALSE(fx.backend->is_bypass_active());
+}
+
+namespace {
+/// Happy Hare's shape: disable_bypass() sends MMU_HOME and the bypass reading
+/// changes only when the firmware reports the homed selector.
+class SlowDisableBackend : public helix::test::ChainingMockBackend {
+  public:
+    using ChainingMockBackend::ChainingMockBackend;
+    int disable_calls = 0;
+    AmsError disable_bypass() override {
+        ++disable_calls;
+        return AmsErrorHelper::success();
+    }
+};
+} // namespace
+
+TEST_CASE("bypass toggle: a second tap while the disable is in flight sends nothing",
+          "[ams][bypass-home]") {
+    BypassToggleFixtureOf<SlowDisableBackend> fx;
+    seed_print_state(PrintJobState::STANDBY);
+    REQUIRE(fx.backend->unload_active_filament().result == AmsResult::SUCCESS);
+    fx.backend->wait_for_operation_thread();
+    UpdateQueue::instance().drain();
+    REQUIRE(fx.backend->enable_bypass().result == AmsResult::SUCCESS);
+
+    fx.controller.toggle();
+    fx.controller.toggle();
+    CHECK(fx.backend->disable_calls == 1);
+
+    // The firmware never answered: once the window passes a tap is a new request.
+    fx.process_lvgl(BypassToggleController::kInFlightMs + 100);
+    fx.controller.toggle();
+    CHECK(fx.backend->disable_calls == 2);
 }
 
 TEST_CASE("bypass toggle chain: unload completes -> enable fires", "[ams][bypass-home]") {

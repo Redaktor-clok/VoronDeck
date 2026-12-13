@@ -35,6 +35,7 @@ namespace helix::ui {
 /// cancelled — a settled controller stays detached.
 class BypassToggleController {
   public:
+    static constexpr uint32_t kInFlightMs = 15000;
     BypassToggleController() = default;
     ~BypassToggleController();
 
@@ -90,6 +91,11 @@ class BypassToggleController {
     /// Detach the revision observer (chain settled or cancelled).
     void disarm_backend_observer();
 
+    void mark_in_flight(bool was_active);
+    [[nodiscard]] bool command_in_flight(const AmsBackend& backend) const;
+    bool in_flight_ = false;
+    bool in_flight_from_ = false;
+    uint32_t in_flight_since_ = 0;
     bool pending_bypass_enable_ = false;
     /// Continuation armed by ensure_engaged_then(), cleared as soon as it runs
     /// or the chain gives up — never left armed for the next unrelated toggle().

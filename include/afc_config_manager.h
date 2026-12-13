@@ -4,6 +4,7 @@
 #include "async_lifetime_guard.h"
 #include "klipper_config_parser.h"
 
+#include <deque>
 #include <functional>
 #include <optional>
 #include <string>
@@ -40,6 +41,9 @@ class AfcConfigManager {
     /// Save current state back to the printer via Moonraker.
     void save(const std::string& filename, Callback on_done);
 
+    /// Edit one key against freshly downloaded bytes. Writes from this manager are ordered.
+    void write_key(std::string section, std::string key, std::string value, Callback on_done);
+
     /// Load directly from a string (for testing or when content is already available).
     /// Sets loaded state and stores content as the baseline for discard.
     void load_from_string(const std::string& content, const std::string& filename);
@@ -64,6 +68,14 @@ class AfcConfigManager {
     const std::string& loaded_filename() const;
 
   private:
+    struct KeyWrite {
+        std::string filename, section, key, value;
+        Callback on_done;
+    };
+    std::deque<KeyWrite> writes_;
+    void start_key_write();
+    void finish_key_write(bool success, const std::string& error);
+
     helix::IMoonrakerAPI* api_;
     std::optional<helix::LifetimeToken> token_; ///< Lifetime token from owning backend
     KlipperConfigParser parser_;

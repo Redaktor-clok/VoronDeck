@@ -199,6 +199,7 @@
   <translation tag="A picture of your printer" ru="Изображение вашего принтера"/>
   <translation tag="A print is already running." ru="Печать уже идёт."/>
   <translation tag="A print is in progress - restart still pending" ru="Идёт печать - перезапуск ещё отложен"/>
+  <translation tag="A print is on the bed. {} may move the toolhead into it. Run it?" ru="На столе находится печать. {} может переместить печатающую головку в неё. Выполнить?"/>
   <translation tag="A print is running on this gate. HelixScreen cleared its own copy; clear it again once the print finishes." ru="На этом шлюзе идёт печать. HelixScreen очистил свою копию; после окончания печати очистите его снова."/>
   <translation tag="A print is running. Apply the result after it ends." ru="Идёт печать. Примените результат после её завершения."/>
   <translation tag="A print started" ru="Началась печать"/>
@@ -2354,6 +2355,7 @@
   <translation tag="Motors disabled" ru="Моторы отключены"/>
   <translation tag="Motors stay on while a print is active" ru="Моторы остаются включены во время печати"/>
   <translation tag="Mount" ru="Установить"/>
+  <translation tag="Mount the selected tool and retry the filament operation." ru="Установите выбранную головку и повторите операцию с филаментом."/>
   <translation tag="Mount tool" ru="Установить инструмент"/>
   <translation tag="Mount which tool?" ru="Какой инструмент установить?"/>
   <translation tag="Mount..." ru="Установить..."/>
@@ -3350,6 +3352,7 @@
   <translation tag="Run Calibration Wizard" ru="Запустить мастер калибровки"/>
   <translation tag="Run Dangerous Macro?" ru="Запустить опасный макрос?"/>
   <translation tag="Run Macro" ru="Запустить макрос"/>
+  <translation tag="Run Macro During Print?" ru="Выполнить макрос во время печати?"/>
   <translation tag="Run Macro?" ru="Запустить макрос?"/>
   <translation tag="Run a Klipper macro when preheating this material" ru="Запускать макрос Klipper при преднагреве этого материала"/>
   <translation tag="Run a cold pull or replace the nozzle" ru="Выполните холодную протяжку или замените сопло"/>

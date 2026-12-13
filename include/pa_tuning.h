@@ -15,6 +15,8 @@
 // Everything here is pure: no LVGL, no network. The overlay feeds it events
 // and sends the commands it asks for.
 
+#include "macro_params.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -86,16 +88,17 @@ float ramp_k_for_layer(const TowerGeometry& g, const Ramp& r, int layer);
 /// when it has one, homes, levels and primes the way every sliced file does;
 /// without one the file homes and heats by itself.
 struct MachineMacros {
-    std::string start;              ///< empty: plain G28 and heat
-    std::string start_bed_param;    ///< empty when the macro takes none we recognise
-    std::string start_nozzle_param; ///< likewise
-    std::string end;                ///< empty: plain cooldown
+    std::string start;                 ///< empty: plain G28 and heat
+    std::string start_bed_param;       ///< empty when the macro takes none we recognise
+    std::string start_nozzle_param;    ///< likewise
+    std::string end;                   ///< empty: plain cooldown
+    std::string start_chamber_param{}; ///< chamber target required by the start macro
 };
 
 /// The parameters a macro takes (upper case), or nullopt when the printer has
 /// no macro of that name.
 using MacroParamsLookup =
-    std::function<std::optional<std::vector<std::string>>(const std::string& name)>;
+    std::function<std::optional<std::vector<MacroParam>>(const std::string& name)>;
 
 /// The first start and end macros the printer defines, in candidate order, and
 /// the start macro's bed and nozzle temperature parameters.

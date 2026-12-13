@@ -2823,6 +2823,11 @@ helix::ui::FilamentOpSurface FilamentPanel::op_surface(FilamentOp op) {
     // The user pressed a button on this panel and is looking at it, so a
     // parameter modal belongs on top rather than being suppressed.
     surface.param_policy = helix::ui::ParamPolicy::Prompt;
+    const auto* backend = AmsState::instance().get_backend();
+    if (extruder_dropdown_ && helix::ToolState::instance().has_multiple_toolheads() &&
+        (!backend || backend->get_topology() == PathTopology::PARALLEL)) {
+        surface.expected_tool = static_cast<int>(lv_dropdown_get_selected(extruder_dropdown_));
+    }
 
     surface.on_begin = [this, op](const helix::ui::FilamentOpPlan& plan) {
         begin_operation_guard();

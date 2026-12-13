@@ -1,5 +1,7 @@
 locale: fr
 translations:
+  Run Macro During Print?: 'Exécuter la macro pendant l''impression ?'
+  A print is on the bed. {} may move the toolhead into it. Run it?: 'Une impression est sur le plateau. {} peut déplacer la tête d''outil dedans. L''exécuter ?'
   "Tool Mapping Unavailable": "Affectation des outils indisponible"
   "Wait for the printer's tool mapping to refresh, then try again.": "Attendez que l’imprimante actualise l’affectation des outils, puis réessayez."
   "Z can't jog below 0mm": "L’axe Z ne peut pas descendre sous 0 mm"
@@ -2452,6 +2454,7 @@ translations:
   Motors disabled: Moteurs désactivés
   Motors stay on while a print is active: Les moteurs restent actifs pendant une impression
   Mount: Monter
+  "Mount the selected tool and retry the filament operation.": "Montez l’outil sélectionné et relancez l’opération de filament."
   Mount tool: 'Monter l''outil'
   Mount which tool?: 'Monter quel outil ?'
   Mount...: 'Monter...'

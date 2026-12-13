@@ -1,14 +1,6 @@
 // Copyright (C) 2025-2026 356C LLC
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/**
- * @file test_temp_graph_swatches.cpp
- * @brief The temperature graph overlay's series chips show their colour as a
- *        swatch-painter circle.
- *
- * Run with: ./build/bin/helix-tests "[temp_graph][swatch]"
- */
-
 #include "ui_nav_manager.h"
 #include "ui_overlay_temp_graph.h"
 #include "ui_swatch.h"
@@ -53,9 +45,8 @@ TEST_CASE_METHOD(TempGraphSwatchFixture, "Temp graph series chips paint their do
     auto& overlay = get_global_temp_graph_overlay();
     overlay.open(TempGraphOverlay::Mode::Nozzle, lv_screen_active());
     settle();
-    lv_obj_t* root = overlay.get_root();
-    REQUIRE(root != nullptr);
-    lv_obj_t* chip_row = lv_obj_find_by_name(root, "chip_row");
+    REQUIRE(overlay.get_root() != nullptr);
+    lv_obj_t* chip_row = lv_obj_find_by_name(overlay.get_root(), "chip_row");
     REQUIRE(chip_row != nullptr);
     const uint32_t chips = lv_obj_get_child_count(chip_row);
     REQUIRE(chips > 0);
@@ -67,6 +58,15 @@ TEST_CASE_METHOD(TempGraphSwatchFixture, "Temp graph series chips paint their do
         CHECK(lv_obj_get_style_radius(dot, LV_PART_MAIN) == LV_RADIUS_CIRCLE);
         CHECK(helix::ui::swatch_paint_colors(dot).size() == 1);
     }
-    NavigationManager::instance().go_back();
+    auto& nav = NavigationManager::instance();
+    REQUIRE(overlay.is_visible());
+    SECTION("Back") {
+        nav.go_back();
+    }
+    SECTION("Home") {
+        nav.request_panel(helix::PanelId::Home, NavigationManager::SwitchDispatch::Inline);
+        CHECK_FALSE(overlay.is_visible());
+    }
     settle();
+    CHECK(overlay.get_root() == nullptr);
 }

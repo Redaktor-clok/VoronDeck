@@ -1,5 +1,7 @@
 locale: ru
 translations:
+  Run Macro During Print?: 'Выполнить макрос во время печати?'
+  A print is on the bed. {} may move the toolhead into it. Run it?: 'На столе находится печать. {} может переместить печатающую головку в неё. Выполнить?'
   "Tool Mapping Unavailable": "Назначения инструментов недоступны"
   "Wait for the printer's tool mapping to refresh, then try again.": "Дождитесь, пока принтер обновит назначения инструментов, и повторите попытку."
   "Z can't jog below 0mm": "Ось Z нельзя переместить ниже 0 мм"
@@ -2555,6 +2557,7 @@ translations:
   Motors disabled: Моторы отключены
   Motors stay on while a print is active: Моторы остаются включены во время печати
   Mount: Установить
+  "Mount the selected tool and retry the filament operation.": "Установите выбранную головку и повторите операцию с филаментом."
   Mount tool: 'Установить инструмент'
   Mount which tool?: 'Какой инструмент установить?'
   Mount...: 'Установить...'

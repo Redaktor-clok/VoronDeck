@@ -5873,6 +5873,10 @@ std::vector<helix::printer::DeviceAction> AmsBackendAfc::get_device_actions() co
         erase_action_ids(actions, {"bowden_length"});
     }
 
+    if (afc_config_ && afc_config_->is_loaded() && !afc_config_->parser().has_section("AFC_poop")) {
+        erase_action_ids(actions, {"purge_length"});
+    }
+
     // Overlay dynamic values onto default actions
     for (auto& a : actions) {
         if (a.id == "bowden_length") {
@@ -6337,16 +6341,23 @@ AmsError AmsBackendAfc::do_execute_device_action(const std::string& action_id,
             return AmsError(AmsResult::WRONG_STATE, "AFC config not loaded",
                             lv_tr("Configuration not available"), lv_tr("Wait for config to load"));
         }
+        if (!afc_config_->parser().has_section("AFC_poop")) {
+            return AmsError(AmsResult::WRONG_STATE, "Missing [AFC_poop] in AFC.cfg",
+                            lv_tr("Configuration not available"), lv_tr("Check AFC configuration"));
+        }
         const auto [val, value_err] = printer::device_action_value<float>(value, "purge length");
         if (!value_err) {
             return value_err;
         }
-        afc_config_->parser().set("AFC_poop", "purge_length", fmt::format("{:g}", val));
-        afc_config_->mark_dirty();
-        afc_config_->save("AFC/AFC.cfg", [](bool ok, const std::string& err) {
-            if (!ok)
-                spdlog::error("[AMS AFC] Failed to save purge_length: {}", err);
-        });
+        afc_config_->write_key(
+            "AFC_poop", "purge_length", fmt::format("{:g}", val),
+            [this](bool ok, const std::string& err) {
+                if (!ok) {
+                    spdlog::error("[AMS AFC] Failed to save purge_length: {}", err);
+                    NOTIFY_ERROR("{}: {}", lv_tr("Failed to save configuration"), err);
+                }
+                emit_event(EVENT_STATE_CHANGED);
+            });
         return AmsErrorHelper::success();
     }
 

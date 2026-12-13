@@ -166,6 +166,7 @@
   <translation tag="A picture of your printer" fr="Une photo de votre imprimante"/>
   <translation tag="A print is already running." fr="Une impression est déjà en cours."/>
   <translation tag="A print is in progress - restart still pending" fr="Une impression est en cours - redémarrage en attente"/>
+  <translation tag="A print is on the bed. {} may move the toolhead into it. Run it?" fr="Une impression est sur le plateau. {} peut déplacer la tête d&apos;outil dedans. L&apos;exécuter ?"/>
   <translation tag="A print is running on this gate. HelixScreen cleared its own copy; clear it again once the print finishes." fr="Une impression est en cours sur ce gate. HelixScreen a effacé sa propre copie ; effacez-le à nouveau une fois l&apos;impression terminée."/>
   <translation tag="A print is running. Apply the result after it ends." fr="Une impression est en cours. Appliquez le résultat quand elle sera terminée."/>
   <translation tag="A print started" fr="Une impression a démarré"/>
@@ -2309,6 +2310,7 @@
   <translation tag="Motors disabled" fr="Moteurs désactivés"/>
   <translation tag="Motors stay on while a print is active" fr="Les moteurs restent actifs pendant une impression"/>
   <translation tag="Mount" fr="Monter"/>
+  <translation tag="Mount the selected tool and retry the filament operation." fr="Montez l’outil sélectionné et relancez l’opération de filament."/>
   <translation tag="Mount tool" fr="Monter l&apos;outil"/>
   <translation tag="Mount which tool?" fr="Monter quel outil ?"/>
   <translation tag="Mount..." fr="Monter..."/>
@@ -3296,6 +3298,7 @@
   <translation tag="Run Calibration Wizard" fr="Lancer l&apos;assistant de calibration"/>
   <translation tag="Run Dangerous Macro?" fr="Exécuter le macro dangereux ?"/>
   <translation tag="Run Macro" fr="Exécuter la macro"/>
+  <translation tag="Run Macro During Print?" fr="Exécuter la macro pendant l&apos;impression ?"/>
   <translation tag="Run Macro?" fr="Exécuter la macro ?"/>
   <translation tag="Run a Klipper macro when preheating this material" fr="Exécuter une macro Klipper lors du préchauffage de ce matériau"/>
   <translation tag="Run a cold pull or replace the nozzle" fr="Effectuez un cold pull ou remplacez la buse"/>

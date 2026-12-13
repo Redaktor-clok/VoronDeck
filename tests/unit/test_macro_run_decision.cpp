@@ -110,278 +110,114 @@ MacroRunRequest with_saved(MacroRunRequest req, bool ask,
     return req;
 }
 
+using Action = MacroRunAction;
+using Values = std::map<std::string, std::string>;
+
+void check_run(const CachedMacroInfo& info, const MacroRunRequest& request, Action action,
+               const Values& expected = {}) {
+    CAPTURE(request.dangerous, request.confirm_plain_run, request.prompt_for_params,
+            request.job_holds_machine, request.print_control, request.known_values,
+            request.saved_values, expected);
+    auto decision = decide_macro_run(info, request);
+    CHECK(decision.action == action);
+    CHECK(decision.params == expected);
+}
+
 } // namespace
 
-// ============================================================================
-// Rule 1: an unconfirmed dangerous macro beats everything else
-// ============================================================================
-
-TEST_CASE("dangerous and unconfirmed returns ConfirmDangerous regardless of anything else",
-          "[macro][run_decision]") {
-    SECTION("no params, no confirms requested") {
-        CHECK(decide_macro_run(no_params(), panel_click(true, false)).action ==
-              MacroRunAction::ConfirmDangerous);
+TEST_CASE("a dangerous macro confirms before any surface dispatches", "[macro][run_decision]") {
+    const auto temp = params({"TEMP"});
+    for (const auto& info : {no_params(), temp, unknown_params()}) {
+        check_run(info, panel_click(true, false), Action::ConfirmDangerous);
+        check_run(info, panel_click(true, true), Action::ConfirmDangerous);
+        check_run(info, widget_click(true, false, false), Action::ConfirmDangerous);
     }
-    SECTION("a full prefill does not outrank it") {
-        // The router never passes dangerous; force it to prove the ordering.
-        MacroRunRequest req = router_click(false, {{"TEMP", "210"}});
-        req.dangerous = true;
-        auto decision = decide_macro_run(params({"TEMP"}), req);
-        CHECK(decision.action == MacroRunAction::ConfirmDangerous);
-        CHECK(decision.params.empty());
-    }
-    SECTION("UNKNOWN knowledge") {
-        CHECK(decide_macro_run(unknown_params(), panel_click(true, true)).action ==
-              MacroRunAction::ConfirmDangerous);
-    }
-    SECTION("the widget opt-out cannot disarm it") {
-        CHECK(decide_macro_run(params({"TEMP"}), widget_click(true, false, false)).action ==
-              MacroRunAction::ConfirmDangerous);
-        CHECK(decide_macro_run(no_params(), widget_click(true, false, false)).action ==
-              MacroRunAction::ConfirmDangerous);
-    }
+    auto full = router_click(false, {{"TEMP", "210"}});
+    full.dangerous = true;
+    check_run(temp, full, Action::ConfirmDangerous);
+    check_run(temp, with_saved(panel_click(true, false), false, {{"TEMP", "210"}}),
+              Action::ConfirmDangerous);
+    check_run(no_params(), panel_after_dangerous(true), Action::Run);
+    check_run(no_params(), widget_after_dangerous(), Action::Run);
+    check_run(temp, widget_after_dangerous(), Action::Prompt);
+    check_run(unknown_params(), widget_after_dangerous(), Action::PromptUnknown);
 }
 
-// ============================================================================
-// Rule 2: a plain run (no param modal will be raised)
-// ============================================================================
-
-TEST_CASE("KNOWN_NO_PARAMS runs, with a plain confirm only when asked and not dangerous",
-          "[macro][run_decision]") {
-    SECTION("no confirm requested") {
-        auto decision = decide_macro_run(no_params(), panel_click(false, false));
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params.empty());
-    }
-    SECTION("safety setting on") {
-        CHECK(decide_macro_run(no_params(), panel_click(false, true)).action ==
-              MacroRunAction::ConfirmRun);
-    }
-    SECTION("dangerous already confirmed suppresses the plain-run confirm") {
-        auto decision = decide_macro_run(no_params(), panel_after_dangerous(true));
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params.empty());
-    }
-}
-
-TEST_CASE("prompt_for_params=false runs immediately with whatever was offered",
-          "[macro][run_decision]") {
-    SECTION("KNOWN_PARAMS with a full set of known values sends them") {
-        auto decision = decide_macro_run(params({"TEMP", "SPEED"}),
-                                         router_click(true, {{"TEMP", "210"}, {"SPEED", "50"}}));
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params ==
-              std::map<std::string, std::string>{{"SPEED", "50"}, {"TEMP", "210"}});
-    }
-    SECTION("nothing offered sends nothing") {
-        auto decision = decide_macro_run(params({"TEMP", "SPEED"}), quick_button(false));
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params.empty());
-    }
-    SECTION("UNKNOWN") {
-        auto decision = decide_macro_run(unknown_params(), quick_button(false));
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params.empty());
-    }
-    SECTION("quick buttons with the safety setting on still confirm the plain run") {
-        CHECK(decide_macro_run(params({"TEMP"}), quick_button(true)).action ==
-              MacroRunAction::ConfirmRun);
-        CHECK(decide_macro_run(unknown_params(), quick_button(true)).action ==
-              MacroRunAction::ConfirmRun);
-    }
-}
-
-// ============================================================================
-// Rule 3: KNOWN_PARAMS - prefill restricted to declared names
-// ============================================================================
-
-TEST_CASE("a prefill covering every declared parameter runs without a prompt",
-          "[macro][run_decision]") {
-    auto decision = decide_macro_run(params({"TEMP", "SPEED"}),
-                                     router_click(false, {{"TEMP", "210"}, {"SPEED", "50"}}));
-    CHECK(decision.action == MacroRunAction::Run);
-    CHECK(decision.params == std::map<std::string, std::string>{{"SPEED", "50"}, {"TEMP", "210"}});
-}
-
-TEST_CASE("a partial prefill prompts, carrying only the declared names it matched",
-          "[macro][run_decision]") {
-    SECTION("one of two known") {
-        auto decision =
-            decide_macro_run(params({"TEMP", "SPEED"}), router_click(false, {{"TEMP", "210"}}));
-        CHECK(decision.action == MacroRunAction::Prompt);
-        CHECK(decision.params == std::map<std::string, std::string>{{"TEMP", "210"}});
-    }
-    SECTION("known_values naming undeclared parameters are filtered out") {
-        auto decision = decide_macro_run(params({"TEMP", "SPEED"}),
-                                         router_click(false, {{"TEMP", "210"}, {"PURGE", "1"}}));
-        CHECK(decision.action == MacroRunAction::Prompt);
-        CHECK(decision.params == std::map<std::string, std::string>{{"TEMP", "210"}});
-    }
-    SECTION("only undeclared names offered - prefill ends up empty, so it prompts") {
-        auto decision = decide_macro_run(params({"TEMP"}), router_click(false, {{"PURGE", "1"}}));
-        CHECK(decision.action == MacroRunAction::Prompt);
-        CHECK(decision.params.empty());
-    }
-    SECTION("panel and widget offer no prefill, so a params macro always prompts") {
-        CHECK(decide_macro_run(params({"TEMP"}), panel_click(false, true)).action ==
-              MacroRunAction::Prompt);
-        CHECK(decide_macro_run(params({"TEMP"}), panel_click(false, true)).params.empty());
-        CHECK(decide_macro_run(params({"TEMP"}), widget_click(false, true, true)).action ==
-              MacroRunAction::Prompt);
-    }
-}
-
-// ============================================================================
-// Rule 3b: saved per-macro defaults - prefill and plain-run values, never a
-// silent auto-run
-// ============================================================================
-
-TEST_CASE("saved values prefill the prompt but never complete it", "[macro][run_decision]") {
-    SECTION("a full set of saved values still prompts while Ask for parameters is on") {
-        // The whole point of the toggle: saving every value must not quietly
-        // turn a prompting macro into a one-tap run.
-        auto decision = decide_macro_run(
-            params({"TEMP", "SPEED"}),
-            with_saved(panel_click(false, false), true, {{"TEMP", "210"}, {"SPEED", "50"}}));
-        CHECK(decision.action == MacroRunAction::Prompt);
-        CHECK(decision.params ==
-              std::map<std::string, std::string>{{"SPEED", "50"}, {"TEMP", "210"}});
-    }
-    SECTION("saved values naming undeclared parameters are filtered from the prefill") {
-        auto decision =
-            decide_macro_run(params({"TEMP"}), with_saved(panel_click(false, false), true,
-                                                          {{"TEMP", "210"}, {"PURGE", "1"}}));
-        CHECK(decision.action == MacroRunAction::Prompt);
-        CHECK(decision.params == std::map<std::string, std::string>{{"TEMP", "210"}});
-    }
-    SECTION("known_values win over saved_values on the names they share") {
-        // The filament router's computed nozzle temperature beats a saved TEMP.
-        auto req = with_saved(router_click(false, {{"TEMP", "215"}}), true,
-                              {{"TEMP", "210"}, {"SPEED", "50"}});
-        auto decision = decide_macro_run(params({"TEMP", "SPEED"}), req);
-        CHECK(decision.action == MacroRunAction::Prompt);
-        CHECK(decision.params ==
-              std::map<std::string, std::string>{{"SPEED", "50"}, {"TEMP", "215"}});
-    }
-    SECTION("known_values still completes the run on their own") {
-        auto req = with_saved(router_click(false, {{"TEMP", "215"}, {"SPEED", "50"}}), true,
-                              {{"TEMP", "210"}});
-        auto decision = decide_macro_run(params({"TEMP", "SPEED"}), req);
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params ==
-              std::map<std::string, std::string>{{"SPEED", "50"}, {"TEMP", "215"}});
-    }
-}
-
-TEST_CASE("ask off runs with the saved values, filtered to declared params",
-          "[macro][run_decision]") {
-    SECTION("KNOWN_PARAMS") {
-        auto decision =
-            decide_macro_run(params({"TEMP", "SPEED"}),
-                             with_saved(panel_click(false, false), false,
-                                        {{"TEMP", "210"}, {"SPEED", "50"}, {"PURGE", "1"}}));
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params ==
-              std::map<std::string, std::string>{{"SPEED", "50"}, {"TEMP", "210"}});
-    }
-    SECTION("UNKNOWN sends every saved value, having no names to filter by") {
-        auto decision =
-            decide_macro_run(unknown_params(), with_saved(panel_click(false, false), false,
-                                                          {{"TEMP", "210"}, {"PURGE", "1"}}));
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params ==
-              std::map<std::string, std::string>{{"PURGE", "1"}, {"TEMP", "210"}});
-    }
-    SECTION("UNKNOWN sends its saved values but never the computed ones") {
-        auto decision =
-            decide_macro_run(unknown_params(), with_saved(router_click(false, {{"TEMP", "250"}}),
-                                                          false, {{"PURGE", "1"}}));
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params == std::map<std::string, std::string>{{"PURGE", "1"}});
-    }
-    SECTION("the widget opt-out sends an UNKNOWN macro's saved values") {
-        auto decision =
-            decide_macro_run(unknown_params(),
-                             with_saved(widget_click(false, false, false), true, {{"PURGE", "1"}}));
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params == std::map<std::string, std::string>{{"PURGE", "1"}});
-    }
-    SECTION("KNOWN_NO_PARAMS ignores saved values") {
-        auto decision = decide_macro_run(
-            no_params(), with_saved(panel_click(false, false), false, {{"TEMP", "210"}}));
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params.empty());
-    }
-    SECTION("no record at all behaves exactly like today") {
-        auto decision =
-            decide_macro_run(params({"TEMP"}), with_saved(panel_click(false, false), true));
-        CHECK(decision.action == MacroRunAction::Prompt);
-        CHECK(decision.params.empty());
-    }
-    SECTION("the widget opt-out sends the saved values instead of nothing") {
-        for (bool safety : {false, true}) {
-            auto decision =
-                decide_macro_run(params({"TEMP"}), with_saved(widget_click(false, false, safety),
-                                                              true, {{"TEMP", "210"}}));
-            CHECK(decision.action == MacroRunAction::Run);
-            CHECK(decision.params == std::map<std::string, std::string>{{"TEMP", "210"}});
+TEST_CASE("each surface honors its confirmation settings", "[macro][run_decision]") {
+    const auto temp = params({"TEMP"});
+    const Values preset{{"TEMP", "210"}};
+    for (bool safety : {false, true}) {
+        CAPTURE(safety);
+        const auto plain = safety ? Action::ConfirmRun : Action::Run;
+        check_run(no_params(), panel_click(false, safety), plain);
+        check_run(temp, panel_click(false, safety), Action::Prompt);
+        check_run(no_params(), widget_click(false, true, safety), plain);
+        check_run(temp, widget_click(false, true, safety), Action::Prompt);
+        check_run(unknown_params(), widget_click(false, true, safety), Action::PromptUnknown);
+        for (const auto& info : {no_params(), temp, unknown_params()}) {
+            check_run(info, widget_click(false, false, safety), Action::Run);
+            check_run(info, quick_button(safety), plain);
         }
+        check_run(temp, with_saved(widget_click(false, false, safety), true, preset), Action::Run,
+                  preset);
     }
-    SECTION("quick buttons send the saved values") {
-        auto decision = decide_macro_run(params({"TEMP"}),
-                                         with_saved(quick_button(false), true, {{"TEMP", "210"}}));
-        CHECK(decision.action == MacroRunAction::Run);
-        CHECK(decision.params == std::map<std::string, std::string>{{"TEMP", "210"}});
+    check_run(temp, router_click(true), Action::Run);
+    check_run(temp, with_saved(quick_button(false), true, preset), Action::Run, preset);
+}
+
+TEST_CASE("declared parameters filter computed and saved values", "[macro][run_decision]") {
+    const auto temp = params({"TEMP"});
+    const auto both = params({"TEMP", "SPEED"});
+    const Values partial{{"TEMP", "210"}};
+    const Values full{{"TEMP", "210"}, {"SPEED", "50"}};
+    const Values extra{{"TEMP", "210"}, {"PURGE", "1"}};
+    const auto panel = panel_click(false, false);
+
+    SECTION("computed values complete a run only when they cover every declared parameter") {
+        for (bool suppress : {false, true}) {
+            check_run(both, router_click(suppress, full), Action::Run, full);
+        }
+        check_run(both, router_click(false, partial), Action::Prompt, partial);
+        check_run(both, router_click(false, extra), Action::Prompt, partial);
+        check_run(temp, router_click(false, {{"PURGE", "1"}}), Action::Prompt);
+    }
+    SECTION("saved values prefill a prompt even if every parameter has a saved value") {
+        check_run(both, with_saved(panel, true, full), Action::Prompt, full);
+        check_run(temp, with_saved(panel, true, extra), Action::Prompt, partial);
+        check_run(temp, with_saved(panel, true), Action::Prompt);
+    }
+    SECTION("the printer's computed value wins wherever both sources name it") {
+        const Values live{{"TEMP", "215"}, {"SPEED", "50"}};
+        check_run(both, with_saved(router_click(false, {{"TEMP", "215"}}), true, full),
+                  Action::Prompt, live);
+        check_run(both, with_saved(router_click(false, live), true, partial), Action::Run, live);
+        check_run(params({"LENGTH", "TEMP"}),
+                  with_saved(router_click(false, {{"TEMP", "250"}}), false,
+                             {{"LENGTH", "100"}, {"TEMP", "200"}}),
+                  Action::Run, {{"LENGTH", "100"}, {"TEMP", "250"}});
+    }
+    SECTION("suppressed prompts and plain confirmations carry the filtered saved values") {
+        Values saved = full;
+        saved["PURGE"] = "1";
+        check_run(both, with_saved(panel, false, saved), Action::Run, full);
+        check_run(temp, with_saved(panel_click(false, true), false, extra), Action::ConfirmRun,
+                  partial);
+        check_run(no_params(), with_saved(panel, false, partial), Action::Run);
     }
 }
 
-TEST_CASE("an ask-off run overlays known_values on the saved values", "[macro][run_decision]") {
-    // A filament load with Ask off and a computed nozzle temp: the computed
-    // temp must still reach the macro alongside the saved LENGTH, and win on
-    // the name both supply. Dropping it would heat with a stale value.
-    auto req = with_saved(router_click(false, {{"TEMP", "250"}}), false,
-                          {{"LENGTH", "100"}, {"TEMP", "200"}});
-    auto decision = decide_macro_run(params({"TEMP", "LENGTH"}), req);
-    CHECK(decision.action == MacroRunAction::Run);
-    CHECK(decision.params ==
-          std::map<std::string, std::string>{{"LENGTH", "100"}, {"TEMP", "250"}});
-}
-
-TEST_CASE("ConfirmRun carries the saved values so the confirmed run sends them",
-          "[macro][run_decision]") {
-    auto decision =
-        decide_macro_run(params({"TEMP"}), with_saved(panel_click(false, true), false,
-                                                      {{"TEMP", "210"}, {"PURGE", "1"}}));
-    CHECK(decision.action == MacroRunAction::ConfirmRun);
-    CHECK(decision.params == std::map<std::string, std::string>{{"TEMP", "210"}});
-}
-
-TEST_CASE("an unconfirmed dangerous macro outranks saved values", "[macro][run_decision]") {
-    MacroRunRequest req = panel_click(true, false);
-    req.saved_values = {{"TEMP", "210"}};
-    req.prompt_for_params = false;
-    auto decision = decide_macro_run(params({"TEMP"}), req);
-    CHECK(decision.action == MacroRunAction::ConfirmDangerous);
-    CHECK(decision.params.empty());
-}
-
-// ============================================================================
-// Rule 4: UNKNOWN always prompts free-form, prefilled with saved values only
-// ============================================================================
-
-TEST_CASE("UNKNOWN prompts free-form and ignores known_values", "[macro][run_decision]") {
-    auto decision = decide_macro_run(unknown_params(), router_click(false, {{"TEMP", "210"}}));
-    CHECK(decision.action == MacroRunAction::PromptUnknown);
-    CHECK(decision.params.empty());
-}
-
-TEST_CASE("UNKNOWN with ask on prompts free-form prefilled with the saved values",
-          "[macro][run_decision]") {
-    auto decision =
-        decide_macro_run(unknown_params(), with_saved(router_click(false, {{"TEMP", "250"}}), true,
-                                                      {{"PURGE", "1"}}));
-    CHECK(decision.action == MacroRunAction::PromptUnknown);
-    CHECK(decision.params == std::map<std::string, std::string>{{"PURGE", "1"}});
+TEST_CASE("unknown parameters accept only saved values", "[macro][run_decision]") {
+    const auto unknown = unknown_params();
+    const auto computed = router_click(false, {{"TEMP", "250"}});
+    const Values saved{{"PURGE", "1"}};
+    const Values unfiltered{{"PURGE", "1"}, {"TEMP", "210"}};
+    check_run(unknown, computed, Action::PromptUnknown);
+    check_run(unknown, with_saved(computed, true, saved), Action::PromptUnknown, saved);
+    check_run(unknown, with_saved(computed, false, saved), Action::Run, saved);
+    check_run(unknown, with_saved(panel_click(false, false), false, unfiltered), Action::Run,
+              unfiltered);
+    check_run(unknown, with_saved(widget_click(false, false, false), true, saved), Action::Run,
+              saved);
 }
 
 TEST_CASE("saved defaults are offered for declared and free-form parameters only",
@@ -391,51 +227,29 @@ TEST_CASE("saved defaults are offered for declared and free-form parameters only
     CHECK_FALSE(helix::macro_takes_saved_defaults(MacroParamKnowledge::KNOWN_NO_PARAMS));
 }
 
-// ============================================================================
-// Caller mappings
-// ============================================================================
-
-TEST_CASE("favorite widget: the per-widget opt-out runs anything with no dialog",
-          "[macro][run_decision]") {
-    for (bool safety : {false, true}) {
-        CHECK(decide_macro_run(no_params(), widget_click(false, false, safety)).action ==
-              MacroRunAction::Run);
-        CHECK(decide_macro_run(params({"TEMP"}), widget_click(false, false, safety)).action ==
-              MacroRunAction::Run);
-        CHECK(decide_macro_run(unknown_params(), widget_click(false, false, safety)).action ==
-              MacroRunAction::Run);
+TEST_CASE("a held job confirms execution once before a macro runs or prompts",
+          "[macro][run_decision][held_job]") {
+    const bool safety = GENERATE(false, true);
+    CAPTURE(safety);
+    auto held = panel_click(false, safety);
+    held.job_holds_machine = true;
+    for (const auto& info : {no_params(), params({"TEMP"}), unknown_params()}) {
+        check_run(info, held, Action::ConfirmHeldJob);
     }
-}
-
-TEST_CASE("favorite widget: confirmation on, no params - the safety setting decides",
-          "[macro][run_decision]") {
-    CHECK(decide_macro_run(no_params(), widget_click(false, true, true)).action ==
-          MacroRunAction::ConfirmRun);
-    CHECK(decide_macro_run(no_params(), widget_click(false, true, false)).action ==
-          MacroRunAction::Run);
-    CHECK(decide_macro_run(params({"TEMP"}), widget_click(false, true, false)).action ==
-          MacroRunAction::Prompt);
-    CHECK(decide_macro_run(unknown_params(), widget_click(false, true, true)).action ==
-          MacroRunAction::PromptUnknown);
-}
-
-TEST_CASE("favorite widget after a dangerous confirm ignores every confirmation setting",
-          "[macro][run_decision]") {
-    // require_confirmation_ and the Safety toggle are not consulted past the
-    // dangerous-macro dialog: KNOWN_NO_PARAMS runs straight through.
-    CHECK(decide_macro_run(no_params(), widget_after_dangerous()).action == MacroRunAction::Run);
-    CHECK(decide_macro_run(params({"TEMP"}), widget_after_dangerous()).action ==
-          MacroRunAction::Prompt);
-    CHECK(decide_macro_run(unknown_params(), widget_after_dangerous()).action ==
-          MacroRunAction::PromptUnknown);
-}
-
-TEST_CASE("filament router: suppress runs a params-taking macro with no parameters",
-          "[macro][run_decision]") {
-    // The router empties known_values under Suppress, so the decision sees a
-    // plain run with nothing offered; the no-send guarantee itself is pinned
-    // in test_filament_dispatch_surfaces.cpp, at the router.
-    auto decision = decide_macro_run(params({"TEMP"}), router_click(true));
-    CHECK(decision.action == MacroRunAction::Run);
-    CHECK(decision.params.empty());
+    SECTION("accepting the held-job dialog still collects parameters") {
+        held.held_job_confirmed = true;
+        check_run(no_params(), held, Action::Run);
+        check_run(params({"TEMP"}), held, Action::Prompt);
+        check_run(unknown_params(), held, Action::PromptUnknown);
+    }
+    SECTION("the dangerous dialog takes precedence and is sufficient") {
+        held.dangerous = true;
+        check_run(no_params(), held, Action::ConfirmDangerous);
+        held.dangerous_confirmed = true;
+        check_run(no_params(), held, Action::Run);
+    }
+    SECTION("print controls follow the configured plain-run policy") {
+        held.print_control = true;
+        check_run(no_params(), held, safety ? Action::ConfirmRun : Action::Run);
+    }
 }

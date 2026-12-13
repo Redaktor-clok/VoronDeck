@@ -307,6 +307,10 @@ struct FilamentOpSurface {
     /// downgrades ParamPolicy::Prompt to Unattended, which sends the prefill read
     /// at request time. Unset counts as alive.
     helix::SharedCallback<bool()> alive;
+
+    /// Physical tool selected when the panel requested a load or unload.
+    /// A macro or raw extrusion acts on whichever tool is mounted at send time.
+    std::optional<int> expected_tool{};
 };
 
 /// @note **`log_tag` must have static storage duration.** All three functions

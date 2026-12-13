@@ -1,5 +1,7 @@
 locale: en
 translations:
+  Run Macro During Print?: Run Macro During Print?
+  A print is on the bed. {} may move the toolhead into it. Run it?: A print is on the bed. {} may move the toolhead into it. Run it?
   "Tool Mapping Unavailable": "Tool Mapping Unavailable"
   "Wait for the printer's tool mapping to refresh, then try again.": "Wait for the printer's tool mapping to refresh, then try again."
   "Z can't jog below 0mm": "Z can't jog below 0mm"
@@ -2414,6 +2416,7 @@ translations:
   Motors disabled: Motors disabled
   Motors stay on while a print is active: Motors stay on while a print is active
   Mount: Mount
+  "Mount the selected tool and retry the filament operation.": "Mount the selected tool and retry the filament operation."
   Mount tool: Mount tool
   Mount which tool?: Mount which tool?
   Mount...: Mount...

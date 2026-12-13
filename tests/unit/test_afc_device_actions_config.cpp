@@ -16,6 +16,9 @@
 #include "afc_config_manager.h"
 #include "ams_backend_afc.h"
 #include "ams_types.h"
+#include "moonraker_api_mock.h"
+#include "moonraker_client_mock.h"
+#include "printer_state.h"
 #include "test_helpers/afc_test_access.h"
 
 #include <algorithm>
@@ -408,13 +411,30 @@ TEST_CASE("Execute macro var slider modifies config", "[ams][afc][device_actions
         CHECK(cfg->has_unsaved_changes());
     }
 
-    SECTION("change purge_length edits afc_config_ AFC_poop section") {
-        auto result = backend.execute_device_action("purge_length", std::any(150.0f));
-        CHECK(result.success());
+    SECTION("purge length writes its key on top of current printer config") {
+        PrinterState state;
+        MoonrakerClientMock client;
+        MoonrakerAPIMock api(client, state);
+        const std::string file = "AFC/AFC.cfg";
+        const std::string edited = std::string(kSampleAfcCfg) + "# external edit\n";
+        api.set_config_files({{file, edited}});
+        auto& cfg = AfcTestAccess::afc_config(backend);
+        cfg = std::make_unique<AfcConfigManager>(&api);
+        cfg->load_from_string(kSampleAfcCfg, file);
+        REQUIRE(backend.execute_device_action("purge_length", std::any(150.0f)).success());
+        std::string disk;
+        api.transfers().download_file("config", file, [&](const std::string& data) { disk = data; }, {});
+        CHECK(disk.find("# external edit") != std::string::npos);
+        CHECK(disk.find("purge_length: 150") != std::string::npos);
+        CHECK(cfg->parser().get_float("AFC_poop", "purge_length") == Catch::Approx(150.0f));
+    }
 
+    SECTION("purge length requires its section in AFC.cfg") {
         auto* cfg = AmsBackendAfcConfigHelper::get_afc_config(backend);
-        REQUIRE(cfg != nullptr);
-        CHECK(cfg->parser().get_float("AFC_poop", "purge_length", 0.0f) == Catch::Approx(150.0f));
+        cfg->load_from_string("[AFC]\npoop: True\n", "AFC/AFC.cfg");
+        CHECK(find_action(backend.get_device_actions(), "purge_length") == nullptr);
+        CHECK_FALSE(backend.execute_device_action("purge_length", std::any(150.0f)).success());
+        CHECK_FALSE(cfg->has_unsaved_changes());
     }
 
     SECTION("purge_enabled sends G-code (always succeeds without config)") {

@@ -104,6 +104,65 @@ void AfcConfigManager::save(const std::string& filename, Callback on_done) {
         });
 }
 
+void AfcConfigManager::write_key(std::string section, std::string key, std::string value,
+                                 Callback on_done) {
+    if (!is_loaded()) {
+        if (on_done) {
+            on_done(false, "Configuration not loaded");
+        }
+        return;
+    }
+    writes_.push_back({loaded_filename_, std::move(section), std::move(key), std::move(value),
+                       std::move(on_done)});
+    if (writes_.size() == 1) {
+        start_key_write();
+    }
+}
+
+void AfcConfigManager::start_key_write() {
+    const auto& edit = writes_.front();
+    auto file = token_ ? std::make_shared<AfcConfigManager>(api_, *token_)
+                       : std::make_shared<AfcConfigManager>(api_);
+    file->load(edit.filename, [this, file](bool ok, const std::string& err) {
+        const auto& edit = writes_.front();
+        if (!ok || !file->parser().has_section(edit.section)) {
+            finish_key_write(false, ok ? "Missing [" + edit.section + "]" : err);
+            return;
+        }
+        file->parser().set(edit.section, edit.key, edit.value);
+        file->save(edit.filename, [this, file](bool saved, const std::string& message) {
+            const auto& completed = writes_.front();
+            if (saved && completed.filename == loaded_filename_) {
+                if (dirty_) {
+                    // Keep the other draft settings private until their own save.
+                    original_content_ = file->parser().serialize();
+                    parser_.set(completed.section, completed.key, completed.value);
+                } else {
+                    load_from_string(file->parser().serialize(), completed.filename);
+                }
+            }
+            finish_key_write(saved, message);
+        });
+    });
+}
+
+void AfcConfigManager::finish_key_write(bool success, const std::string& error) {
+    auto callback = std::move(writes_.front().on_done);
+    auto token = token_;
+    // Keep the completed item at the head while dispatching its callback: a
+    // reentrant write appends, but cannot start another transfer ahead of it.
+    if (callback) {
+        callback(success, error);
+    }
+    if (token && token->expired()) {
+        return;
+    }
+    writes_.pop_front();
+    if (!writes_.empty()) {
+        start_key_write();
+    }
+}
+
 void AfcConfigManager::load_from_string(const std::string& content, const std::string& filename) {
     original_content_ = content;
     loaded_filename_ = filename;

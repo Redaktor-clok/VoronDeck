@@ -499,22 +499,45 @@ void report_op_error(const MoonrakerError& error, const char* what) {
     }
 }
 
+/// A parameter dialog, preheat or homing move can outlast the selected tool.
+bool check_mounted_tool(const FilamentOpSurface& surface, const FilamentOpPlan& plan,
+                        const char* what, FilamentOpTicket ticket) {
+    if (!surface.expected_tool ||
+        *surface.expected_tool == ToolState::instance().active_tool_index()) {
+        return true;
+    }
+    unwind_async(surface, plan, ticket);
+    report_op_error(MoonrakerError::refusal(
+                        what, TR_NOOP("Mount the selected tool and retry the filament operation.")),
+                    what);
+    return false;
+}
+
 /// Run @p send through the surface's before_macro hook when it has one. A hook
 /// failure unwinds and reports the op like a failed macro, and nothing is sent.
 /// @p what has static storage duration, like log_tag.
 void send_after_before_macro(const FilamentOpSurface& surface, const FilamentOpPlan& plan,
                              const char* what, FilamentOpTicket ticket,
                              helix::SharedCallback<void()> send) {
+    if (!check_mounted_tool(surface, plan, what, ticket)) {
+        return;
+    }
     if (!surface.before_macro) {
         send();
         return;
     }
     const FilamentOpSurface s = surface;
-    surface.before_macro(std::move(send), [s, plan, what, ticket](const MoonrakerError& err) {
-        spdlog::error("{} Not sending the {} macro: {}", s.log_tag, what, err.message);
-        unwind_async(s, plan, ticket);
-        report_op_error(err, what);
-    });
+    auto checked_send = [s, plan, what, ticket, send = std::move(send)]() {
+        if (check_mounted_tool(s, plan, what, ticket)) {
+            send();
+        }
+    };
+    surface.before_macro(
+        std::move(checked_send), [s, plan, what, ticket](const MoonrakerError& err) {
+            spdlog::error("{} Not sending the {} macro: {}", s.log_tag, what, err.message);
+            unwind_async(s, plan, ticket);
+            report_op_error(err, what);
+        });
 }
 
 } // namespace
@@ -673,6 +696,9 @@ void dispatch_load(AmsBackend* backend, int slot, const FilamentOpSurface& surfa
         }
         spdlog::info("{} No backend and no load macro — raw gcode fallback", log_tag);
         begin(surface, plan);
+        if (!check_mounted_tool(surface, plan, "load", ticket)) {
+            return;
+        }
         const FilamentOpSurface s = surface;
         api->execute_gcode(
             helix::ui::filament_load_fallback_gcode(),
@@ -837,6 +863,9 @@ void dispatch_unload(AmsBackend* backend, int slot, const FilamentOpSurface& sur
         }
         spdlog::info("{} No backend and no unload macro — raw gcode fallback", log_tag);
         begin(surface, plan);
+        if (!check_mounted_tool(surface, plan, "unload", ticket)) {
+            return;
+        }
         const FilamentOpSurface s = surface;
         api->execute_gcode(
             helix::ui::filament_unload_fallback_gcode(),

@@ -166,6 +166,7 @@
   <translation tag="A picture of your printer" es="Una imagen de tu impresora"/>
   <translation tag="A print is already running." es="Ya hay una impresión en curso."/>
   <translation tag="A print is in progress - restart still pending" es="Hay una impresión en curso - reinicio pendiente"/>
+  <translation tag="A print is on the bed. {} may move the toolhead into it. Run it?" es="Hay una impresión en la cama. {} puede mover el cabezal contra ella. ¿Ejecutarlo?"/>
   <translation tag="A print is running on this gate. HelixScreen cleared its own copy; clear it again once the print finishes." es="Se está imprimiendo en este gate. HelixScreen borró su propia copia; bórralo de nuevo cuando termine la impresión."/>
   <translation tag="A print is running. Apply the result after it ends." es="Hay una impresión en curso. Aplica el resultado cuando termine."/>
   <translation tag="A print started" es="Se inició una impresión"/>
@@ -2309,6 +2310,7 @@
   <translation tag="Motors disabled" es="Motores desactivados"/>
   <translation tag="Motors stay on while a print is active" es="Los motores siguen activos durante una impresión"/>
   <translation tag="Mount" es="Montar"/>
+  <translation tag="Mount the selected tool and retry the filament operation." es="Monte la herramienta seleccionada y vuelva a intentar la operación de filamento."/>
   <translation tag="Mount tool" es="Montar herramienta"/>
   <translation tag="Mount which tool?" es="¿Qué herramienta montar?"/>
   <translation tag="Mount..." es="Montar..."/>
@@ -3296,6 +3298,7 @@
   <translation tag="Run Calibration Wizard" es="Ejecutar el asistente de calibración"/>
   <translation tag="Run Dangerous Macro?" es="¿Ejecutar macro peligroso?"/>
   <translation tag="Run Macro" es="Ejecutar macro"/>
+  <translation tag="Run Macro During Print?" es="¿Ejecutar macro durante la impresión?"/>
   <translation tag="Run Macro?" es="¿Ejecutar macro?"/>
   <translation tag="Run a Klipper macro when preheating this material" es="Ejecutar un macro de Klipper al precalentar este material"/>
   <translation tag="Run a cold pull or replace the nozzle" es="Realice una extracción en frío o sustituya la boquilla"/>
