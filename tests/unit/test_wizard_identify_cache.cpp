@@ -29,6 +29,6 @@ TEST_CASE_METHOD(LVGLUITestFixture, "Printer switch retires cached identificatio
     for (auto* root : StaticPanelRegistry::instance().destroy_all()) {
         lv_obj_delete(root);
     }
-    helix::ui::UpdateQueue::instance().drain_until_empty();
+    helix::ui::UpdateQueue::instance().drain();
     CHECK(lv_obj_get_child_count(system_layer) == initial);
 }
