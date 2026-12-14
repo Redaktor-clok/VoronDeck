@@ -238,3 +238,37 @@ TEST_CASE_METHOD(SidebarDirectionGateFixture,
     CHECK(gate_value("ams_has_device_ops") == 0);
     CHECK(lv_obj_has_flag(button("btn_settings"), LV_OBJ_FLAG_HIDDEN));
 }
+
+TEST_CASE_METHOD(SidebarDirectionGateFixture, "Sidebar Load follows the active bypass spool",
+                 "[ams][sidebar][bypass]") {
+    auto mock = std::make_unique<helix::AmsBackendMock>(4);
+    mock->set_operation_delay(0);
+    REQUIRE(mock->start().success());
+    auto* backend = mock.get();
+    build(std::move(mock));
+    if (backend->unload_active_filament().success()) {
+        backend->wait_for_operation_thread();
+    }
+    REQUIRE(backend->enable_bypass().success());
+    helix::AmsState::instance().sync_from_backend();
+
+    const auto picker_open = [] {
+        return lv_obj_find_by_name(lv_screen_active(), "batch_filament_modal") != nullptr ||
+               lv_obj_find_by_name(lv_layer_top(), "batch_filament_modal") != nullptr;
+    };
+    REQUIRE_FALSE(picker_open());
+    SECTION("bypass skips the head picker") {
+        REQUIRE(backend->is_bypass_active());
+        lv_obj_send_event(button("btn_load"), LV_EVENT_CLICKED, nullptr);
+        process_lvgl(20);
+        CHECK_FALSE(picker_open());
+    }
+    SECTION("normal load keeps the head picker") {
+        REQUIRE(backend->disable_bypass().success());
+        helix::AmsState::instance().sync_from_backend();
+        REQUIRE_FALSE(backend->is_bypass_active());
+        lv_obj_send_event(button("btn_load"), LV_EVENT_CLICKED, nullptr);
+        process_lvgl(20);
+        CHECK(picker_open());
+    }
+}
