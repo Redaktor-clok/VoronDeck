@@ -39,6 +39,9 @@ class KlipperConfigParser {
     /// Set a value in memory. Preserves original separator style for existing keys.
     void set(const std::string& section, const std::string& key, const std::string& value);
 
+    /// Can this one-file view establish that an option is local, even with includes?
+    bool owns_option(const std::string& section, const std::string& key) const;
+
     /// Check if a section exists.
     bool has_section(const std::string& section) const;
 

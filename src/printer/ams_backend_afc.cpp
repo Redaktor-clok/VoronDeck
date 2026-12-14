@@ -6005,6 +6005,12 @@ std::vector<helix::printer::DeviceAction> AmsBackendAfc::get_device_actions() co
         if (row == nullptr) {
             continue;
         }
+        if (row->source == ConfigSource::Hub && cfg_ready &&
+            !afc_config_->parser().owns_option(hub_section, row->key)) {
+            a.enabled = false;
+            a.disable_reason = TR_NOOP("Check AFC configuration");
+            continue;
+        }
         const bool ready = row->source == ConfigSource::Hub     ? hub_ready
                            : row->source == ConfigSource::Macro ? macro_ready
                                                                 : cfg_ready;
@@ -6297,6 +6303,11 @@ AmsError AmsBackendAfc::do_execute_device_action(const std::string& action_id,
                                 lv_tr("No hub configured"), lv_tr("Check AFC configuration"));
             }
             section = std::move(hubs[0]);
+            if (!config->parser().owns_option(section, row->key)) {
+                return AmsError(AmsResult::WRONG_STATE, "Unresolved AFC hub option owner",
+                                lv_tr("Configuration not available"),
+                                lv_tr("Check AFC configuration"));
+            }
         }
         std::string text;
         if (row->is_bool) {

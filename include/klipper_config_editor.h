@@ -48,6 +48,7 @@ struct ConfigStructure {
     std::vector<std::string> includes;
     int save_config_line = -1;
     int total_lines = 0;
+    int last_include_line = -1; // Last point another file can override an earlier option.
 
     std::optional<ConfigKey> find_key(const std::string& section, const std::string& key) const;
 };

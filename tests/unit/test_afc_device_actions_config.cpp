@@ -574,6 +574,40 @@ TEST_CASE("Config actions fail gracefully when config not loaded",
     }
 }
 
+TEST_CASE("Hub settings respect Klipper include order", "[ams][afc][device_actions][config]") {
+    AmsBackendAfc backend(nullptr, nullptr);
+    AmsBackendAfcConfigHelper::load_test_configs(backend);
+    auto* cfg = AmsBackendAfcConfigHelper::get_afc_config(backend);
+    const std::string hub = "[AFC_hub T1]\ncut_dist: 30\n";
+    const std::string include = "[include Turtle.cfg]\n";
+
+    SECTION("later include can override a local value") {
+        cfg->load_from_string(hub + include, "AFC/AFC.cfg");
+        const auto actions = backend.get_device_actions();
+        const auto* dist = find_action(actions, "hub_cut_dist");
+        REQUIRE(dist != nullptr);
+        CHECK_FALSE(dist->enabled);
+        CHECK_FALSE(backend.execute_device_action("hub_cut_dist", std::any(42.0f)).success());
+        CHECK_FALSE(cfg->has_unsaved_changes());
+        CHECK(cfg->parser().serialize() == hub + include);
+    }
+
+    SECTION("only the keys defined locally after an include can be edited") {
+        cfg->load_from_string(include + hub, "AFC/AFC.cfg");
+        const auto actions = backend.get_device_actions();
+        const auto* dist = find_action(actions, "hub_cut_dist");
+        const auto* cut = find_action(actions, "hub_cut_enabled");
+        REQUIRE(dist != nullptr);
+        REQUIRE(cut != nullptr);
+        CHECK(dist->enabled);
+        CHECK_FALSE(cut->enabled);
+        CHECK_FALSE(backend.execute_device_action("hub_cut_enabled", std::any(true)).success());
+        CHECK_FALSE(cfg->has_unsaved_changes());
+        CHECK(backend.execute_device_action("hub_cut_dist", std::any(42.0f)).success());
+        CHECK(cfg->parser().get("AFC_hub T1", "cut_dist") == "42");
+    }
+}
+
 TEST_CASE("Hub slider action modifies config", "[ams][afc][device_actions][config]") {
     AmsBackendAfc backend(nullptr, nullptr);
     AmsBackendAfcConfigHelper::load_test_configs(backend);

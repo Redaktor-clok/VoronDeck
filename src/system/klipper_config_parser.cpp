@@ -137,6 +137,18 @@ void KlipperConfigParser::set(const std::string& section, const std::string& key
     reindex();
 }
 
+bool KlipperConfigParser::owns_option(const std::string& section, const std::string& key) const {
+    if (!has_section(section))
+        return false;
+    if (structure_.last_include_line < 0)
+        return true; // An absent option can safely be added to this section.
+
+    // Klipper applies included options in place. Only a local definition after
+    // the final include is definitive without downloading the other files.
+    const auto* local = find_key(section, key);
+    return local && local->line_number > structure_.last_include_line;
+}
+
 bool KlipperConfigParser::has_section(const std::string& section) const {
     return structure_.sections.count(section) > 0;
 }

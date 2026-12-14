@@ -77,8 +77,13 @@ WizardPrinterIdentifyStep::~WizardPrinterIdentifyStep() {
     // NOTE: Do NOT log here - spdlog may be destroyed first
     screen_root_ = nullptr;
     printer_preview_image_ = nullptr;
-    // list_cache_container_ / tile_cache_container_ are parented to
-    // lv_layer_sys() — lv_deinit() handles them
+    // A printer switch keeps the system layer alive. Hand its cached rows to
+    // the switch cleanup after panel destruction. On exit LVGL frees them.
+    if (!StaticPanelRegistry::is_destroyed()) {
+        auto& registry = StaticPanelRegistry::instance();
+        registry.record_orphaned_widget(list_cache_container_);
+        registry.record_orphaned_widget(tile_cache_container_);
+    }
     list_cache_container_ = nullptr;
     tile_cache_container_ = nullptr;
 }

@@ -181,6 +181,7 @@ ConfigStructure KlipperConfigEditor::parse_structure(const std::string& content)
                 if (section_name.substr(0, include_prefix.size()) == include_prefix) {
                     std::string path = section_name.substr(include_prefix.size());
                     result.includes.push_back(path);
+                    result.last_include_line = i;
                     current_section.clear();
                     continue;
                 }
