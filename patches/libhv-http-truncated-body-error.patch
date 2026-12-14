@@ -1,0 +1,21 @@
+diff --git a/http/client/HttpClient.cpp b/http/client/HttpClient.cpp
+--- a/http/client/HttpClient.cpp
++++ b/http/client/HttpClient.cpp
+@@ -399,6 +399,8 @@
+                 if (req->retry_delay > 0) hv_msleep(req->retry_delay);
+                 goto connect;
+             }
++            // A clean close can leave errno zero before the HTTP body is complete.
++            if (err == 0) err = ERR_RECV;
+             goto disconnect;
+         }
+         int nparse = cli->parser->FeedRecvData(recvbuf, nrecv);
+@@ -444,6 +446,8 @@
+         if (nrecv <= 0) {
+             int err = socket_errno();
+             if (err == EINTR) continue;
++            if (nrecv == 0 && cli->parser->IsEof()) err = 0;
++            else if (err == 0) err = ERR_RECV;
+             cli->Close();
+             return err;
+         }

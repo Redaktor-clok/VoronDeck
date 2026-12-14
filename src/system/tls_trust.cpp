@@ -233,6 +233,8 @@ TransferFailure classify_send_failure(int rc, const SendTrace& trace, bool host_
     } else if (rc == ERR_TASK_TIMEOUT || rc == -ETIMEDOUT || rc == EAGAIN || rc == EWOULDBLOCK) {
         // A receive that outlives SO_RCVTIMEO fails with EAGAIN.
         f.kind = FailureKind::Timeout;
+    } else if (rc == ERR_RECV) {
+        f.kind = FailureKind::Transfer;
     } else if (rc < 0) {
         // libhv returns a connect-stage failure negated, and a send or receive
         // failure after it as a positive errno.
@@ -370,6 +372,7 @@ size_t trusted_download(const std::string& url, const std::string& path,
     size_t content_length = 0;
     size_t received = 0;
     bool headers_complete = false;
+    int response_status = -1;
     int write_errno = 0;
     req->http_cb = [&](HttpMessage* resp, http_parser_state state, const char* data, size_t size) {
         if (!resp->GetHeader("Location").empty())
@@ -385,6 +388,7 @@ size_t trusted_download(const std::string& url, const std::string& path,
                 received = 0;
             }
             headers_complete = true;
+            response_status = static_cast<int>(static_cast<HttpResponse*>(resp)->status_code);
             content_length = std::strtoull(resp->GetHeader("Content-Length").c_str(), nullptr, 10);
         } else if (state == HP_BODY && data && size) {
             if (std::fwrite(data, 1, size, file) != size && write_errno == 0)
@@ -425,8 +429,7 @@ size_t trusted_download(const std::string& url, const std::string& path,
         if (failure) {
             *failure = f;
             failure->host = req->host;
-            failure->http_status =
-                headers_complete && resp ? static_cast<int>(resp->status_code) : -1;
+            failure->http_status = headers_complete ? response_status : -1;
         }
         std::remove(partial.c_str());
         return 0;

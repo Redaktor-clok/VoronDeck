@@ -647,6 +647,41 @@ TEST_CASE("trusted_download names why it failed", "[tls][transfer_failure]") {
     SSL_CTX_free(static_cast<SSL_CTX*>(ctx));
 }
 
+TEST_CASE("trusted_request checks framing after a clean TLS close on the last retry",
+          "[tls][transfer_failure][truncated_body]") {
+    TempDir dir;
+    TestCert trusted("IP:127.0.0.1");
+    std::string wire;
+    bool complete = false;
+    SECTION("short Content-Length") {
+        wire = "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nabc";
+    }
+    SECTION("missing final chunk") {
+        wire = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n";
+    }
+    SECTION("close-delimited response") {
+        wire = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabc";
+        complete = true;
+    }
+    TlsServer server(trusted, [&](const std::string&, const std::string&) { return wire; });
+    void* ctx = make_client_ctx({trusted.write_pem(dir), {}});
+    auto req = get(server.url("/f"));
+    req->timeout = 30;
+    req->SetRetry(1, kRetryDelayMs);
+    TransferFailure failure;
+    auto resp = detail::trusted_request(req, ctx, &failure);
+    SSL_CTX_free(static_cast<SSL_CTX*>(ctx));
+    if (complete) {
+        REQUIRE(resp);
+        CHECK(resp->body == "abc");
+        CHECK(server.hits() == 1);
+    } else {
+        CHECK_FALSE(resp);
+        CHECK(failure.kind == FailureKind::Transfer);
+        CHECK(server.hits() == 2);
+    }
+}
+
 TEST_CASE("trusted_download restarts the file when libhv retries a dropped body",
           "[tls][transfer_failure]") {
     // libhv re-sends a request once when the connection drops mid-response, and the
