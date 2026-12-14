@@ -5977,16 +5977,12 @@ std::vector<helix::printer::DeviceAction> AmsBackendAfc::get_device_actions() co
         actions.push_back(std::move(a));
     }
 
-    // ---- Overlay dynamic values from config onto default actions ----
-
-    // Acquire barrier pairs with release in load_afc_configs() to ensure
-    // parser state written on bg thread is visible here on the main thread.
+    // Acquire the parser state published by load_afc_configs().
     bool loaded = configs_loaded_.load(std::memory_order_acquire);
     bool cfg_ready = loaded && afc_config_ && afc_config_->is_loaded();
     bool macro_ready = loaded && macro_vars_config_ && macro_vars_config_->is_loaded();
     std::string not_loaded_reason = TR_NOOP("Loading configuration...");
 
-    // Find first AFC_hub section from config (for hub actions)
     std::string hub_section;
     if (cfg_ready) {
         auto hubs = afc_config_->parser().get_sections_matching("AFC_hub");
@@ -5995,10 +5991,6 @@ std::vector<helix::printer::DeviceAction> AmsBackendAfc::get_device_actions() co
         }
     }
     bool hub_ready = cfg_ready && !hub_section.empty();
-
-    // Config save state
-    bool has_changes = (afc_config_ && afc_config_->has_unsaved_changes()) ||
-                       (macro_vars_config_ && macro_vars_config_->has_unsaved_changes());
 
     for (auto& a : actions) {
         const auto* row = find_config_backed_action(a.id);

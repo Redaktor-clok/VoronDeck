@@ -1922,14 +1922,7 @@ void AmsOperationSidebar::handle_load_with_preheat(int slot_index) {
     const helix::ui::FilamentOpPlan plan = helix::ui::plan_live_load(info, caps, slot_index);
 
     if (plan.tier == helix::ui::FilamentTier::Refused) {
-        // Mostly silent on THIS surface. The AMS panel already highlights the
-        // mounted slot and greys the ones that cannot be picked, so a toast here
-        // would narrate what the grid is showing. The Filament panel, where the
-        // user pressed a button with no other feedback, does toast.
-        //
-        // BypassLoaded is the exception: nothing in the grid shows that the
-        // bypass spool is still threaded, so staying silent here reproduces the
-        // exact "I tap Load and nothing happens" this refusal exists to end.
+        // A disabled lane is visible in the grid, but a threaded bypass needs a warning.
         if (plan.refusal == helix::ui::FilamentRefusal::BypassLoaded) {
             spdlog::info(
                 "[AmsSidebar] Load of slot {} refused — bypass spool still at the toolhead",
