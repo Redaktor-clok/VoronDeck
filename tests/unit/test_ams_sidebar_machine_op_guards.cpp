@@ -37,26 +37,19 @@
 
 namespace {
 
-/// Build the real sidebar from production XML, with AmsState's subjects live so
-/// the bindings resolve against something.
-struct SidebarGuardFixture : public XMLTestFixture {
-    SidebarGuardFixture() {
-        auto mock = std::make_unique<helix::AmsBackendMock>(4);
-        REQUIRE(mock->start().success());
-        helix::AmsState::instance().set_backend(std::move(mock));
+struct SidebarFixture : public XMLTestFixture {
+    void register_sidebar(std::unique_ptr<helix::AmsBackend> backend) {
+        helix::AmsState::instance().set_backend(std::move(backend));
         helix::AmsState::instance().init_subjects(true);
         helix::AmsState::instance().sync_from_backend();
-
         helix::test::register_ams_sidebar_xml();
-        root_ = static_cast<lv_obj_t*>(lv_xml_create(test_screen(), "ams_sidebar", nullptr));
-        REQUIRE(root_ != nullptr);
     }
 
-    ~SidebarGuardFixture() override {
-        if (root_ && helix::test::widget_in_tree(root_)) {
-            lv_obj_delete(root_);
+    ~SidebarFixture() override {
+        auto* tree = panel_ ? panel_ : root_;
+        if (tree && helix::test::widget_in_tree(tree)) {
+            lv_obj_delete(tree);
         }
-        root_ = nullptr;
         helix::AmsState::instance().set_backend(nullptr);
     }
 
@@ -74,25 +67,33 @@ struct SidebarGuardFixture : public XMLTestFixture {
         return subject;
     }
 
+    lv_obj_t* panel_ = nullptr;
     lv_obj_t* root_ = nullptr;
 };
 
-/// A batch-capable backend whose per-head state the test fixes: the picker's
-/// rows and the sidebar's Load/Unload gating both read
-/// can_unload_from_toolhead() and get_slot_info(), so this is the seam they
-/// share. Lane presence defaults to UNKNOWN (the backend publishes none),
-/// which the load rule reads as permissive.
+struct SidebarGuardFixture : public SidebarFixture {
+    SidebarGuardFixture() {
+        auto mock = std::make_unique<helix::AmsBackendMock>(4);
+        REQUIRE(mock->start().success());
+        register_sidebar(std::move(mock));
+        root_ = static_cast<lv_obj_t*>(lv_xml_create(test_screen(), "ams_sidebar", nullptr));
+        REQUIRE(root_ != nullptr);
+    }
 
-/// Builds the production sidebar over a chosen backend, so the gating subjects
-/// carry the value production would show. setup() ends in
-/// refresh_button_gating(), which is the path under test.
-struct SidebarDirectionGateFixture : public XMLTestFixture {
+    void check_binding(const char* name, const char* subject_name) const {
+        auto* btn = button(name);
+        auto* subject = gate(subject_name);
+        // Toggle twice to catch a binding that latches disabled after the first print.
+        for (int disabled : {1, 0, 1}) {
+            lv_subject_set_int(subject, disabled);
+            CHECK(lv_obj_has_state(btn, LV_STATE_DISABLED) == (disabled != 0));
+        }
+    }
+};
+
+struct SidebarDirectionGateFixture : public SidebarFixture {
     void build(std::unique_ptr<helix::AmsBackend> backend) {
-        helix::AmsState::instance().set_backend(std::move(backend));
-        helix::AmsState::instance().init_subjects(true);
-        helix::AmsState::instance().sync_from_backend();
-
-        helix::test::register_ams_sidebar_xml();
+        register_sidebar(std::move(backend));
         // Built the way ams_panel.xml builds it: the sidebar sits inside a
         // panel, named, and setup() takes the panel. find_by_name matches
         // descendants, so passing the sidebar itself would not find it.
@@ -104,66 +105,25 @@ struct SidebarDirectionGateFixture : public XMLTestFixture {
         REQUIRE(sidebar_->setup(panel_));
     }
 
-    ~SidebarDirectionGateFixture() override {
-        sidebar_.reset(); // cancels the stall watchdog before the tree goes
-        if (panel_ && helix::test::widget_in_tree(panel_)) {
-            lv_obj_delete(panel_); // takes the sidebar tree with it
-        }
-        panel_ = nullptr;
-        root_ = nullptr;
-        helix::AmsState::instance().set_backend(nullptr);
-    }
-
     [[nodiscard]] static int gate_value(const char* name) {
-        lv_subject_t* subject = lv_xml_get_subject(nullptr, name);
-        REQUIRE(subject != nullptr);
-        return lv_subject_get_int(subject);
+        return lv_subject_get_int(gate(name));
     }
 
-    [[nodiscard]] lv_obj_t* button(const char* name) const {
-        lv_obj_t* btn = lv_obj_find_by_name(root_, name);
-        REQUIRE(btn != nullptr);
-        return btn;
-    }
-
+    // Destroy the watchdog before SidebarFixture deletes the panel tree.
     std::unique_ptr<helix::ui::AmsOperationSidebar> sidebar_;
-    lv_obj_t* panel_ = nullptr; // the panel root handed to setup()
-    lv_obj_t* root_ = nullptr;  // the sidebar component itself
 };
 
 } // namespace
 
 TEST_CASE_METHOD(SidebarGuardFixture, "AMS sidebar Reset takes its disabled state from the guard",
                  "[ams][sidebar][print_guard]") {
-    lv_obj_t* btn = button("btn_reset");
-    lv_subject_t* subject = gate("ams_sidebar_reset_disabled");
-
-    // Both directions: a binding wired only one way would let the button latch
-    // disabled after the first print and never come back.
-    lv_subject_set_int(subject, 1);
-    CHECK(lv_obj_has_state(btn, LV_STATE_DISABLED));
-
-    lv_subject_set_int(subject, 0);
-    CHECK_FALSE(lv_obj_has_state(btn, LV_STATE_DISABLED));
-
-    lv_subject_set_int(subject, 1);
-    CHECK(lv_obj_has_state(btn, LV_STATE_DISABLED));
+    check_binding("btn_reset", "ams_sidebar_reset_disabled");
 }
 
 TEST_CASE_METHOD(SidebarGuardFixture,
                  "AMS sidebar Check slots takes its disabled state from the guard",
                  "[ams][sidebar][print_guard]") {
-    lv_obj_t* btn = button("btn_check_gates");
-    lv_subject_t* subject = gate("ams_sidebar_check_gates_disabled");
-
-    lv_subject_set_int(subject, 1);
-    CHECK(lv_obj_has_state(btn, LV_STATE_DISABLED));
-
-    lv_subject_set_int(subject, 0);
-    CHECK_FALSE(lv_obj_has_state(btn, LV_STATE_DISABLED));
-
-    lv_subject_set_int(subject, 1);
-    CHECK(lv_obj_has_state(btn, LV_STATE_DISABLED));
+    check_binding("btn_check_gates", "ams_sidebar_check_gates_disabled");
 }
 
 TEST_CASE_METHOD(SidebarDirectionGateFixture,

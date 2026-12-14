@@ -97,6 +97,27 @@ struct TestCert {
     }
 };
 
+struct TrustedServer {
+    TempDir dir;
+    TestCert trusted{"IP:127.0.0.1"};
+    void* ctx = make_client_ctx({trusted.write_pem(dir), {}});
+    ~TrustedServer() {
+        SSL_CTX_free(static_cast<SSL_CTX*>(ctx));
+    }
+};
+
+sockaddr_in bind_loopback(int fd, int backlog = 0) {
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof(addr);
+    bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    if (backlog)
+        listen(fd, backlog);
+    getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len);
+    return addr;
+}
+
 /// Runs a TLS handshake over loopback TCP between `client_ctx` and a server
 /// presenting `server`. `sni` empty means an IP-literal connect (no SNI, as libhv
 /// does for one). Returns whether the client accepted the server.
@@ -106,13 +127,7 @@ bool handshake(void* client_ctx, const TestCert& server, const std::string& sni)
     SSL_CTX_use_PrivateKey(sctx, server.key);
 
     int lfd = socket(AF_INET, SOCK_STREAM, 0);
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    socklen_t len = sizeof(addr);
-    bind(lfd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
-    listen(lfd, 1);
-    getsockname(lfd, reinterpret_cast<sockaddr*>(&addr), &len);
+    auto addr = bind_loopback(lfd, 1);
     int cfd = socket(AF_INET, SOCK_STREAM, 0);
     REQUIRE(connect(cfd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
     int sfd = accept(lfd, nullptr, nullptr);
@@ -158,14 +173,7 @@ class TlsServer {
             SSL_CTX_use_PrivateKey(ctx_, cert->key);
         }
         fd_ = socket(AF_INET, SOCK_STREAM, 0);
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        socklen_t len = sizeof(addr);
-        bind(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
-        listen(fd_, 4);
-        getsockname(fd_, reinterpret_cast<sockaddr*>(&addr), &len);
-        port_ = ntohs(addr.sin_port);
+        port_ = ntohs(bind_loopback(fd_, 4).sin_port);
         thread_ = std::thread([this] { serve(); });
     }
     TlsServer(const TestCert& cert, Responder respond) : TlsServer(&cert, std::move(respond)) {}
@@ -258,45 +266,27 @@ TEST_CASE("find_ca_store: env beats bundled beats system", "[tls]") {
     const std::string bundled = dir.touch("bundled.pem");
     const std::string missing = (dir.path / "missing.pem").string();
 
-    SECTION("SSL_CERT_FILE and SSL_CERT_DIR win") {
-        ScopedEnv f("SSL_CERT_FILE", env_file.c_str());
-        ScopedEnv d("SSL_CERT_DIR", dir.path.c_str());
-        const CaStore s = find_ca_store({sys_file}, bundled);
-        CHECK(s.file == env_file);
-        CHECK(s.dir == dir.path.string());
+    const auto lookup = [](const char* file, const char* path,
+                           const std::vector<std::string>& system_files, const std::string& bundle) {
+        ScopedEnv f("SSL_CERT_FILE", file);
+        ScopedEnv d("SSL_CERT_DIR", path);
+        return find_ca_store(system_files, bundle);
+    };
+    const auto env = lookup(env_file.c_str(), dir.path.c_str(), {sys_file}, bundled);
+    CHECK(env.file == env_file);
+    CHECK(env.dir == dir.path.string());
+
+    TempDir empty;
+    for (const auto& store : {lookup(missing.c_str(), nullptr, {missing, sys_file}, bundled),
+                              lookup(nullptr, empty.path.c_str(), {sys_file}, bundled)}) {
+        CHECK(store.file == bundled);
+        CHECK(store.dir.empty());
     }
-    SECTION("an unreadable SSL_CERT_FILE falls through to the bundled file") {
-        ScopedEnv f("SSL_CERT_FILE", missing.c_str());
-        ScopedEnv d("SSL_CERT_DIR", nullptr);
-        const CaStore s = find_ca_store({missing, sys_file}, bundled);
-        CHECK(s.file == bundled);
-        CHECK(s.dir.empty());
-    }
-    SECTION("an empty SSL_CERT_DIR falls through to the bundled file") {
-        TempDir empty;
-        ScopedEnv f("SSL_CERT_FILE", nullptr);
-        ScopedEnv d("SSL_CERT_DIR", empty.path.c_str());
-        const CaStore s = find_ca_store({sys_file}, bundled);
-        CHECK(s.file == bundled);
-        CHECK(s.dir.empty());
-    }
-    SECTION("the system bundle serves when there is no bundled file") {
-        ScopedEnv f("SSL_CERT_FILE", nullptr);
-        ScopedEnv d("SSL_CERT_DIR", nullptr);
-        CHECK(find_ca_store({missing, sys_file}, missing).file == sys_file);
-    }
-    SECTION("an empty bundled file is skipped for the system bundle") {
-        ScopedEnv f("SSL_CERT_FILE", nullptr);
-        ScopedEnv d("SSL_CERT_DIR", nullptr);
-        std::ofstream(dir.path / "empty.pem").close();
-        CHECK(find_ca_store({sys_file}, (dir.path / "empty.pem").string()).file == sys_file);
-    }
-    SECTION("nothing readable reports no store") {
-        ScopedEnv f("SSL_CERT_FILE", nullptr);
-        ScopedEnv d("SSL_CERT_DIR", nullptr);
-        CHECK(find_ca_store({missing}, missing).empty());
-        CHECK(find_ca_store({}, "").empty());
-    }
+    const auto empty_bundle = dir.touch("empty.pem", "");
+    CHECK(lookup(nullptr, nullptr, {missing, sys_file}, missing).file == sys_file);
+    CHECK(lookup(nullptr, nullptr, {sys_file}, empty_bundle).file == sys_file);
+    CHECK(lookup(nullptr, nullptr, {missing}, missing).empty());
+    CHECK(lookup(nullptr, nullptr, {}, "").empty());
 }
 
 TEST_CASE("make_client_ctx verifies peers and ignores validity dates", "[tls]") {
@@ -351,9 +341,7 @@ TEST_CASE("client ctx accepts only a trusted certificate for the host", "[tls]")
     }
 }
 
-TEST_CASE("trusted_request verifies every hop of a redirect", "[tls]") {
-    TempDir dir;
-    TestCert trusted("IP:127.0.0.1");
+TEST_CASE_METHOD(TrustedServer, "trusted_request verifies every hop of a redirect", "[tls]") {
     TestCert untrusted("IP:127.0.0.1");
     TlsServer evil(untrusted,
                    [](const std::string&, const std::string&) { return ok_response("evil"); });
@@ -366,7 +354,6 @@ TEST_CASE("trusted_request verifies every hop of a redirect", "[tls]") {
             return redirect_response(evil.url("/payload"));
         return ok_response("ok");
     });
-    void* ctx = make_client_ctx({trusted.write_pem(dir), {}});
 
     auto direct = detail::trusted_request(get(ours.url("/ok")), ctx);
     REQUIRE(direct);
@@ -379,7 +366,6 @@ TEST_CASE("trusted_request verifies every hop of a redirect", "[tls]") {
     CHECK_FALSE(detail::trusted_request(get(evil.url("/payload")), ctx));
     CHECK_FALSE(detail::trusted_request(get(ours.url("/to-evil")), ctx));
 
-    SSL_CTX_free(static_cast<SSL_CTX*>(ctx));
 }
 
 TEST_CASE("trusted_download refuses a server the CA store does not trust", "[tls]") {
@@ -405,25 +391,19 @@ TEST_CASE("resolve_location handles absolute and relative redirects", "[tls]") {
     CHECK(resolve_location("https://h.test", "p") == "https://h.test/p");
 }
 
-TEST_CASE("trusted_request refuses to downgrade a redirect to plain http", "[tls]") {
-    TempDir dir;
-    TestCert trusted("IP:127.0.0.1");
+TEST_CASE_METHOD(TrustedServer, "trusted_request refuses to downgrade a redirect to plain http", "[tls]") {
     TlsServer plain(nullptr,
                     [](const std::string&, const std::string&) { return ok_response("plain"); });
     TlsServer ours(trusted, [&](const std::string&, const std::string&) {
         return redirect_response(plain.url("/x"));
     });
-    void* ctx = make_client_ctx({trusted.write_pem(dir), {}});
 
     CHECK_FALSE(detail::trusted_request(get(ours.url("/down")), ctx));
     CHECK(ours.hits() == 1);
     CHECK(plain.hits() == 0);
-    SSL_CTX_free(static_cast<SSL_CTX*>(ctx));
 }
 
-TEST_CASE("trusted_request keeps credentials on its own origin only", "[tls]") {
-    TempDir dir;
-    TestCert trusted("IP:127.0.0.1");
+TEST_CASE_METHOD(TrustedServer, "trusted_request keeps credentials on its own origin only", "[tls]") {
     std::string mirror_request;
     std::mutex mu;
     TlsServer mirror(trusted, [&](const std::string&, const std::string& raw) {
@@ -442,7 +422,6 @@ TEST_CASE("trusted_request keeps credentials on its own origin only", "[tls]") {
             return ok_response("wrong path " + path);
         return ok_response(raw.find("X-API-Key: k") != std::string::npos ? "key" : "nokey");
     });
-    void* ctx = make_client_ctx({trusted.write_pem(dir), {}});
     auto with_key = [&](const std::string& url) {
         auto req = get(url);
         req->headers["X-API-Key"] = "k";
@@ -450,12 +429,11 @@ TEST_CASE("trusted_request keeps credentials on its own origin only", "[tls]") {
         return req;
     };
 
-    auto same = detail::trusted_request(with_key(ours.url("/relative")), ctx);
-    REQUIRE(same);
-    CHECK(same->body == "key");
-    auto sibling = detail::trusted_request(with_key(ours.url("/dir/sibling")), ctx);
-    REQUIRE(sibling);
-    CHECK(sibling->body == "key");
+    for (const char* path : {"/relative", "/dir/sibling"}) {
+        auto same = detail::trusted_request(with_key(ours.url(path)), ctx);
+        REQUIRE(same);
+        CHECK(same->body == "key");
+    }
 
     auto cross = detail::trusted_request(with_key(ours.url("/elsewhere")), ctx);
     REQUIRE(cross);
@@ -465,7 +443,6 @@ TEST_CASE("trusted_request keeps credentials on its own origin only", "[tls]") {
     CHECK(mirror_request.find("Authorization") == std::string::npos);
     CHECK(mirror_request.find("Host: 127.0.0.1:" + std::to_string(mirror.port())) !=
           std::string::npos);
-    SSL_CTX_free(static_cast<SSL_CTX*>(ctx));
 }
 
 // ============================================================================
@@ -483,14 +460,7 @@ class RawServer {
   public:
     explicit RawServer(std::string reply) : reply_(std::move(reply)) {
         fd_ = socket(AF_INET, SOCK_STREAM, 0);
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        socklen_t len = sizeof(addr);
-        bind(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
-        listen(fd_, 4);
-        getsockname(fd_, reinterpret_cast<sockaddr*>(&addr), &len);
-        port_ = ntohs(addr.sin_port);
+        port_ = ntohs(bind_loopback(fd_, 4).sin_port);
         thread_ = std::thread([this] {
             while (!stop_) {
                 pollfd p{fd_, POLLIN, 0};
@@ -522,12 +492,7 @@ class RawServer {
 /// A loopback port nothing listens on.
 int closed_port() {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    socklen_t len = sizeof(addr);
-    bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
-    getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len);
+    const auto addr = bind_loopback(fd);
     close(fd);
     return ntohs(addr.sin_port);
 }
@@ -540,21 +505,31 @@ TransferFailure download_failure(const std::string& url, const std::string& dest
 
 } // namespace
 
-TEST_CASE("trusted_download names why it failed", "[tls][transfer_failure]") {
-    TempDir dir;
-    TestCert trusted("IP:127.0.0.1");
-    void* ctx = make_client_ctx({trusted.write_pem(dir), {}});
+TEST_CASE_METHOD(TrustedServer, "trusted_download names why it failed", "[tls][transfer_failure]") {
     const std::string dest = (dir.path / "out.bin").string();
 
-    SECTION("an HTTP error status") {
-        TlsServer server(trusted, [](const std::string&, const std::string&) {
-            return std::string("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: "
-                               "close\r\n\r\n");
-        });
-        const auto f = download_failure(server.url("/missing"), dest, ctx);
-        CHECK(f.kind == FailureKind::Http);
-        CHECK(f.http_status == 404);
-        CHECK(f.host == "127.0.0.1");
+    struct Reply {
+        const char* path;
+        std::string wire;
+        FailureKind kind;
+        int status;
+    };
+    const Reply replies[] = {
+        {"/missing", "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+         FailureKind::Http, 404},
+        {"/f", "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n0123456789",
+         FailureKind::ShortBody, 200},
+        {"/f", ok_response(""), FailureKind::EmptyBody, 200},
+        {"/f", "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", FailureKind::EmptyBody, 200},
+    };
+    for (const auto& reply : replies) {
+        DYNAMIC_SECTION("HTTP response " << reply.wire) {
+            TlsServer server(trusted, [&](const std::string&, const std::string&) { return reply.wire; });
+            const auto f = download_failure(server.url(reply.path), dest, ctx);
+            CHECK(f.kind == reply.kind);
+            CHECK(f.http_status == reply.status);
+            CHECK(f.host == "127.0.0.1");
+        }
     }
 
     SECTION("a certificate the store does not trust") {
@@ -591,32 +566,6 @@ TEST_CASE("trusted_download names why it failed", "[tls][transfer_failure]") {
         CHECK(f.code == ECONNREFUSED);
     }
 
-    SECTION("a body shorter than its Content-Length") {
-        TlsServer server(trusted, [](const std::string&, const std::string&) {
-            return std::string("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: "
-                               "close\r\n\r\n0123456789");
-        });
-        const auto f = download_failure(server.url("/f"), dest, ctx);
-        CHECK(f.kind == FailureKind::ShortBody);
-        CHECK(f.http_status == 200);
-    }
-
-    SECTION("a 200 with an empty body") {
-        TlsServer server(trusted,
-                         [](const std::string&, const std::string&) { return ok_response(""); });
-        const auto f = download_failure(server.url("/f"), dest, ctx);
-        CHECK(f.kind == FailureKind::EmptyBody);
-        CHECK(f.http_status == 200);
-    }
-
-    SECTION("a 200 with an empty close-delimited body") {
-        TlsServer server(trusted, [](const std::string&, const std::string&) {
-            return std::string("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
-        });
-        const auto f = download_failure(server.url("/f"), dest, ctx);
-        CHECK(f.kind == FailureKind::EmptyBody);
-    }
-
     SECTION("a connection closed before any response") {
         RawServer server("");
         const auto f = download_failure(server.url("http", "/f"), dest, ctx);
@@ -644,33 +593,22 @@ TEST_CASE("trusted_download names why it failed", "[tls][transfer_failure]") {
 
     CHECK_FALSE(std::filesystem::exists(dest));
     CHECK_FALSE(std::filesystem::exists(dest + ".download"));
-    SSL_CTX_free(static_cast<SSL_CTX*>(ctx));
 }
 
-TEST_CASE("trusted_request checks framing after a clean TLS close on the last retry",
+TEST_CASE_METHOD(TrustedServer, "trusted_request checks framing after a clean TLS close on the last retry",
           "[tls][transfer_failure][truncated_body]") {
-    TempDir dir;
-    TestCert trusted("IP:127.0.0.1");
-    std::string wire;
-    bool complete = false;
-    SECTION("short Content-Length") {
-        wire = "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nabc";
-    }
-    SECTION("missing final chunk") {
-        wire = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n";
-    }
-    SECTION("close-delimited response") {
-        wire = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabc";
-        complete = true;
-    }
+    const auto wire = GENERATE(Catch::Generators::as<std::string>{},
+                               "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nabc",
+                               "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n",
+                               "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabc");
+    CAPTURE(wire);
+    const bool complete = wire.find("Connection: close") != std::string::npos;
     TlsServer server(trusted, [&](const std::string&, const std::string&) { return wire; });
-    void* ctx = make_client_ctx({trusted.write_pem(dir), {}});
     auto req = get(server.url("/f"));
     req->timeout = 30;
     req->SetRetry(1, kRetryDelayMs);
     TransferFailure failure;
     auto resp = detail::trusted_request(req, ctx, &failure);
-    SSL_CTX_free(static_cast<SSL_CTX*>(ctx));
     if (complete) {
         REQUIRE(resp);
         CHECK(resp->body == "abc");
@@ -682,13 +620,8 @@ TEST_CASE("trusted_request checks framing after a clean TLS close on the last re
     }
 }
 
-TEST_CASE("trusted_download restarts the file when libhv retries a dropped body",
+TEST_CASE_METHOD(TrustedServer, "trusted_download restarts the file when libhv retries a dropped body",
           "[tls][transfer_failure]") {
-    // libhv re-sends a request once when the connection drops mid-response, and the
-    // retried response streams its body from the first byte again.
-    TempDir dir;
-    TestCert trusted("IP:127.0.0.1");
-    void* ctx = make_client_ctx({trusted.write_pem(dir), {}});
     std::atomic<int> calls{0};
     TlsServer server(trusted, [&](const std::string&, const std::string&) {
         if (calls++ == 0)
@@ -705,28 +638,20 @@ TEST_CASE("trusted_download restarts the file when libhv retries a dropped body"
     std::ifstream in(dest);
     std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     CHECK(body == "0123456789");
-    SSL_CTX_free(static_cast<SSL_CTX*>(ctx));
 }
 
-TEST_CASE("trusted_download leaves the failure empty on success", "[tls][transfer_failure]") {
-    TempDir dir;
-    TestCert trusted("IP:127.0.0.1");
-    void* ctx = make_client_ctx({trusted.write_pem(dir), {}});
+TEST_CASE_METHOD(TrustedServer, "trusted_download leaves the failure empty on success", "[tls][transfer_failure]") {
     TlsServer server(trusted,
                      [](const std::string&, const std::string&) { return ok_response("payload"); });
     TransferFailure failure;
     CHECK(detail::trusted_download(server.url("/f"), (dir.path / "ok.bin").string(), nullptr, ctx,
                                    &failure) == 7);
     CHECK(failure.kind == FailureKind::None);
-    SSL_CTX_free(static_cast<SSL_CTX*>(ctx));
 }
 
 TEST_CASE("classify_send_failure separates the connection stages", "[tls][transfer_failure]") {
-    using detail::classify_send_failure;
     using detail::SendTrace;
-    const auto kind = [](int rc, SendTrace t, bool resolves) {
-        return classify_send_failure(rc, t, resolves);
-    };
+    const auto kind = detail::classify_send_failure;
     SendTrace none;
     SendTrace in_handshake;
     in_handshake.handshake_started = true;

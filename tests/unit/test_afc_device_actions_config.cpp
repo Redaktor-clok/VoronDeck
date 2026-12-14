@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <any>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../catch_amalgamated.hpp"
@@ -122,40 +123,27 @@ TEST_CASE("Device sections with default tip method (CUT) hide tip_forming",
     // Default tip_method is CUT, so tip_forming should be filtered out
     auto sections = backend.get_device_sections();
 
-    SECTION("toolhead section present") {
-        auto* toolhead = find_section(sections, "toolhead");
-        REQUIRE(toolhead != nullptr);
-        CHECK(toolhead->label == "Toolhead");
-        CHECK(toolhead->display_order == 2);
+    struct ExpectedSection {
+        const char* id;
+        const char* label;
+        int order;
+    };
+    const ExpectedSection expected[] = {
+        {"toolhead", "Toolhead", 2}, {"hub", "Hub & Cutter", 4}, {"purge", "Purge & Wipe", 6}};
+    for (const auto& item : expected) {
+        DYNAMIC_SECTION(item.id) {
+            const auto* section = find_section(sections, item.id);
+            REQUIRE(section != nullptr);
+            CHECK(section->label == item.label);
+            CHECK(section->display_order == item.order);
+        }
     }
 
-    SECTION("hub section present") {
-        auto* hub = find_section(sections, "hub");
-        REQUIRE(hub != nullptr);
-        CHECK(hub->label == "Hub & Cutter");
-        CHECK(hub->display_order == 4);
-    }
-
-    SECTION("tip_forming section hidden when tip_method is CUT") {
-        auto* tip = find_section(sections, "tip_forming");
-        CHECK(tip == nullptr);
-    }
-
-    SECTION("purge section present") {
-        auto* purge = find_section(sections, "purge");
-        REQUIRE(purge != nullptr);
-        CHECK(purge->label == "Purge & Wipe");
-        CHECK(purge->display_order == 6);
-    }
-
-    SECTION("original sections still present (renamed: calibration+led -> setup)") {
-        CHECK(find_section(sections, "setup") != nullptr);
-        CHECK(find_section(sections, "speed") != nullptr);
-        CHECK(find_section(sections, "maintenance") != nullptr);
-    }
-
-    SECTION("config section not present") {
-        CHECK(find_section(sections, "config") == nullptr);
+    CHECK(find_section(sections, "tip_forming") == nullptr);
+    CHECK(find_section(sections, "config") == nullptr);
+    for (auto id : {"setup", "speed", "maintenance"}) {
+        CAPTURE(id);
+        CHECK(find_section(sections, id) != nullptr);
     }
 }
 
@@ -184,180 +172,76 @@ TEST_CASE("Device sections show tip_forming when tip_method is TIP_FORM",
 // Hub Actions Tests
 // =============================================================================
 
+template <typename T>
+static const DeviceAction& check_action(const std::vector<DeviceAction>& actions, const char* id,
+                                        T expected, const char* section, const char* unit = nullptr) {
+    CAPTURE(id);
+    const auto* action = find_action(actions, id);
+    REQUIRE(action != nullptr);
+    CHECK(action->section == section);
+    CHECK(action->enabled);
+    if (unit) {
+        CHECK(action->unit == unit);
+    }
+    REQUIRE(action->current_value.has_value());
+    if constexpr (std::is_same_v<T, bool>) {
+        CHECK(action->type == ActionType::TOGGLE);
+        CHECK(std::any_cast<bool>(action->current_value) == expected);
+    } else {
+        CHECK(action->type == ActionType::SLIDER);
+        CHECK(std::any_cast<float>(action->current_value) == Catch::Approx(expected));
+    }
+    return *action;
+}
+
 TEST_CASE("Hub actions present when config loaded", "[ams][afc][device_actions][config]") {
     AmsBackendAfc backend(nullptr, nullptr);
     AmsBackendAfcConfigHelper::load_test_configs(backend);
+    const auto actions = backend.get_device_actions();
 
-    auto actions = backend.get_device_actions();
-
-    SECTION("hub_cut_enabled is a toggle with correct value") {
-        auto* action = find_action(actions, "hub_cut_enabled");
-        REQUIRE(action != nullptr);
-        CHECK(action->type == ActionType::TOGGLE);
-        CHECK(action->section == "hub");
-        CHECK(action->enabled == true);
-        REQUIRE(action->current_value.has_value());
-        CHECK(std::any_cast<bool>(action->current_value) == true);
-    }
-
-    SECTION("hub_cut_dist is a slider with correct value") {
-        auto* action = find_action(actions, "hub_cut_dist");
-        REQUIRE(action != nullptr);
-        CHECK(action->type == ActionType::SLIDER);
-        CHECK(action->section == "hub");
-        CHECK(action->enabled == true);
-        CHECK(action->unit == "mm");
-        REQUIRE(action->current_value.has_value());
-        CHECK(std::any_cast<float>(action->current_value) == Catch::Approx(42.5f));
-    }
-
-    SECTION("hub_bowden_length is a slider with correct value") {
-        auto* action = find_action(actions, "hub_bowden_length");
-        REQUIRE(action != nullptr);
-        CHECK(action->type == ActionType::SLIDER);
-        CHECK(action->section == "hub");
-        CHECK(action->enabled == true);
-        CHECK(action->unit == "mm");
-        CHECK(action->min_value == Catch::Approx(100.0f));
-        CHECK(action->max_value == Catch::Approx(2000.0f));
-        REQUIRE(action->current_value.has_value());
-        CHECK(std::any_cast<float>(action->current_value) == Catch::Approx(450.0f));
-    }
-
-    SECTION("assisted_retract is a toggle with correct value") {
-        auto* action = find_action(actions, "assisted_retract");
-        REQUIRE(action != nullptr);
-        CHECK(action->type == ActionType::TOGGLE);
-        CHECK(action->section == "hub");
-        CHECK(action->enabled == true);
-        REQUIRE(action->current_value.has_value());
-        CHECK(std::any_cast<bool>(action->current_value) == false);
-    }
+    check_action(actions, "hub_cut_enabled", true, "hub");
+    check_action(actions, "hub_cut_dist", 42.5f, "hub", "mm");
+    const auto& bowden = check_action(actions, "hub_bowden_length", 450.0f, "hub", "mm");
+    CHECK(bowden.min_value == Catch::Approx(100.0f));
+    CHECK(bowden.max_value == Catch::Approx(2000.0f));
+    check_action(actions, "assisted_retract", false, "hub");
 }
 
 TEST_CASE("Hub actions disabled when config not loaded", "[ams][afc][device_actions][config]") {
     AmsBackendAfc backend(nullptr, nullptr);
-    // Do NOT load configs — configs_loaded_ remains false
-
-    auto actions = backend.get_device_actions();
-
-    SECTION("hub_cut_enabled is disabled") {
-        auto* action = find_action(actions, "hub_cut_enabled");
-        REQUIRE(action != nullptr);
-        CHECK(action->enabled == false);
-        CHECK(action->disable_reason == "Loading configuration...");
-    }
-
-    SECTION("hub_cut_dist is disabled") {
-        auto* action = find_action(actions, "hub_cut_dist");
-        REQUIRE(action != nullptr);
-        CHECK(action->enabled == false);
-        CHECK(action->disable_reason == "Loading configuration...");
-    }
-
-    SECTION("hub_bowden_length is disabled") {
-        auto* action = find_action(actions, "hub_bowden_length");
-        REQUIRE(action != nullptr);
-        CHECK(action->enabled == false);
-    }
-
-    SECTION("assisted_retract is disabled") {
-        auto* action = find_action(actions, "assisted_retract");
-        REQUIRE(action != nullptr);
-        CHECK(action->enabled == false);
+    const auto actions = backend.get_device_actions();
+    for (auto id : {"hub_cut_enabled", "hub_cut_dist", "hub_bowden_length", "assisted_retract"}) {
+        DYNAMIC_SECTION(id) {
+            const auto* action = find_action(actions, id);
+            REQUIRE(action != nullptr);
+            CHECK_FALSE(action->enabled);
+            CHECK(action->disable_reason == "Loading configuration...");
+        }
     }
 }
-
-// =============================================================================
-// Tip Forming Actions Tests
-// =============================================================================
 
 TEST_CASE("Tip forming actions read macro vars", "[ams][afc][device_actions][config]") {
     AmsBackendAfc backend(nullptr, nullptr);
     AmsBackendAfcConfigHelper::load_test_configs(backend);
-    // Tip forming actions are exposed only while tip forming is the active
-    // method — the same condition that shows the tip_forming section.
     AmsBackendAfcConfigHelper::set_tip_method(backend, TipMethod::TIP_FORM);
+    const auto actions = backend.get_device_actions();
 
-    auto actions = backend.get_device_actions();
-
-    SECTION("ramming_volume reads correct value") {
-        auto* action = find_action(actions, "ramming_volume");
-        REQUIRE(action != nullptr);
-        CHECK(action->type == ActionType::SLIDER);
-        CHECK(action->section == "tip_forming");
-        CHECK(action->enabled == true);
-        REQUIRE(action->current_value.has_value());
-        CHECK(std::any_cast<float>(action->current_value) == Catch::Approx(20.0f));
-    }
-
-    SECTION("unloading_speed_start reads correct value") {
-        auto* action = find_action(actions, "unloading_speed_start");
-        REQUIRE(action != nullptr);
-        CHECK(action->type == ActionType::SLIDER);
-        CHECK(action->unit == "mm/s");
-        CHECK(action->max_value == Catch::Approx(200.0f));
-        REQUIRE(action->current_value.has_value());
-        CHECK(std::any_cast<float>(action->current_value) == Catch::Approx(80.0f));
-    }
-
-    SECTION("cooling_tube_length reads correct value") {
-        auto* action = find_action(actions, "cooling_tube_length");
-        REQUIRE(action != nullptr);
-        CHECK(action->type == ActionType::SLIDER);
-        CHECK(action->unit == "mm");
-        REQUIRE(action->current_value.has_value());
-        CHECK(std::any_cast<float>(action->current_value) == Catch::Approx(15.0f));
-    }
-
-    SECTION("cooling_tube_retraction reads correct value") {
-        auto* action = find_action(actions, "cooling_tube_retraction");
-        REQUIRE(action != nullptr);
-        CHECK(action->type == ActionType::SLIDER);
-        CHECK(action->unit == "mm");
-        REQUIRE(action->current_value.has_value());
-        CHECK(std::any_cast<float>(action->current_value) == Catch::Approx(35.0f));
-    }
+    check_action(actions, "ramming_volume", 20.0f, "tip_forming");
+    const auto& speed = check_action(actions, "unloading_speed_start", 80.0f, "tip_forming", "mm/s");
+    CHECK(speed.max_value == Catch::Approx(200.0f));
+    check_action(actions, "cooling_tube_length", 15.0f, "tip_forming", "mm");
+    check_action(actions, "cooling_tube_retraction", 35.0f, "tip_forming", "mm");
 }
-
-// =============================================================================
-// Purge Actions Tests — now read from afc_config_ [AFC] and [AFC_poop]
-// =============================================================================
 
 TEST_CASE("Purge actions read from AFC config", "[ams][afc][device_actions][config]") {
     AmsBackendAfc backend(nullptr, nullptr);
     AmsBackendAfcConfigHelper::load_test_configs(backend);
+    const auto actions = backend.get_device_actions();
 
-    auto actions = backend.get_device_actions();
-
-    SECTION("purge_enabled reads poop from [AFC] section") {
-        auto* action = find_action(actions, "purge_enabled");
-        REQUIRE(action != nullptr);
-        CHECK(action->type == ActionType::TOGGLE);
-        CHECK(action->section == "purge");
-        CHECK(action->enabled == true);
-        REQUIRE(action->current_value.has_value());
-        CHECK(std::any_cast<bool>(action->current_value) == true);
-    }
-
-    SECTION("purge_length reads from [AFC_poop] section") {
-        auto* action = find_action(actions, "purge_length");
-        REQUIRE(action != nullptr);
-        CHECK(action->type == ActionType::SLIDER);
-        CHECK(action->unit == "mm");
-        CHECK(action->max_value == Catch::Approx(200.0f));
-        REQUIRE(action->current_value.has_value());
-        CHECK(std::any_cast<float>(action->current_value) == Catch::Approx(100.0f));
-    }
-
-    SECTION("brush_enabled reads wipe from [AFC] section") {
-        auto* action = find_action(actions, "brush_enabled");
-        REQUIRE(action != nullptr);
-        CHECK(action->type == ActionType::TOGGLE);
-        CHECK(action->section == "purge");
-        REQUIRE(action->current_value.has_value());
-        CHECK(std::any_cast<bool>(action->current_value) == false);
-    }
+    check_action(actions, "purge_enabled", true, "purge");
+    const auto& length = check_action(actions, "purge_length", 100.0f, "purge", "mm");
+    CHECK(length.max_value == Catch::Approx(200.0f));
+    check_action(actions, "brush_enabled", false, "purge");
 }
 
 // =============================================================================
@@ -493,53 +377,23 @@ variable_cooling_tube_retraction: 40
     auto actions = backend.get_device_actions();
 
     SECTION("hub values reflect custom config") {
-        auto* cut = find_action(actions, "hub_cut_enabled");
-        REQUIRE(cut != nullptr);
-        CHECK(std::any_cast<bool>(cut->current_value) == false);
-
-        auto* dist = find_action(actions, "hub_cut_dist");
-        REQUIRE(dist != nullptr);
-        CHECK(std::any_cast<float>(dist->current_value) == Catch::Approx(75.0f));
-
-        auto* bowden = find_action(actions, "hub_bowden_length");
-        REQUIRE(bowden != nullptr);
-        CHECK(std::any_cast<float>(bowden->current_value) == Catch::Approx(600.0f));
-
-        auto* retract = find_action(actions, "assisted_retract");
-        REQUIRE(retract != nullptr);
-        CHECK(std::any_cast<bool>(retract->current_value) == true);
+        check_action(actions, "hub_cut_enabled", false, "hub");
+        check_action(actions, "hub_cut_dist", 75.0f, "hub", "mm");
+        check_action(actions, "hub_bowden_length", 600.0f, "hub", "mm");
+        check_action(actions, "assisted_retract", true, "hub");
     }
 
     SECTION("macro var values reflect custom config") {
-        auto* ramming = find_action(actions, "ramming_volume");
-        REQUIRE(ramming != nullptr);
-        CHECK(std::any_cast<float>(ramming->current_value) == Catch::Approx(55.0f));
-
-        auto* speed = find_action(actions, "unloading_speed_start");
-        REQUIRE(speed != nullptr);
-        CHECK(std::any_cast<float>(speed->current_value) == Catch::Approx(120.0f));
-
-        auto* tube_len = find_action(actions, "cooling_tube_length");
-        REQUIRE(tube_len != nullptr);
-        CHECK(std::any_cast<float>(tube_len->current_value) == Catch::Approx(25.0f));
-
-        auto* tube_ret = find_action(actions, "cooling_tube_retraction");
-        REQUIRE(tube_ret != nullptr);
-        CHECK(std::any_cast<float>(tube_ret->current_value) == Catch::Approx(40.0f));
+        check_action(actions, "ramming_volume", 55.0f, "tip_forming");
+        check_action(actions, "unloading_speed_start", 120.0f, "tip_forming", "mm/s");
+        check_action(actions, "cooling_tube_length", 25.0f, "tip_forming", "mm");
+        check_action(actions, "cooling_tube_retraction", 40.0f, "tip_forming", "mm");
     }
 
     SECTION("purge values reflect custom AFC config") {
-        auto* purge_en = find_action(actions, "purge_enabled");
-        REQUIRE(purge_en != nullptr);
-        CHECK(std::any_cast<bool>(purge_en->current_value) == false);
-
-        auto* purge_len = find_action(actions, "purge_length");
-        REQUIRE(purge_len != nullptr);
-        CHECK(std::any_cast<float>(purge_len->current_value) == Catch::Approx(120.0f));
-
-        auto* brush = find_action(actions, "brush_enabled");
-        REQUIRE(brush != nullptr);
-        CHECK(std::any_cast<bool>(brush->current_value) == true);
+        check_action(actions, "purge_enabled", false, "purge");
+        check_action(actions, "purge_length", 120.0f, "purge", "mm");
+        check_action(actions, "brush_enabled", true, "purge");
     }
 }
 
