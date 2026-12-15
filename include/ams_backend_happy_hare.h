@@ -398,6 +398,9 @@ class AmsBackendHappyHare : public AmsSubscriptionBackend {
 
     // --- AmsSubscriptionBackend hooks ---
     void on_started() override;
+    void on_stopping() override {
+        ++filament_op_seq_; // stop() holds mutex_; invalidate a delayed reply
+    }
     void handle_status(const nlohmann::json& status) override;
     const char* backend_log_tag() const override {
         return "[AMS HappyHare]";
@@ -755,6 +758,9 @@ class AmsBackendHappyHare : public AmsSubscriptionBackend {
     // empty, the re-bind verdict in the gate_spool_id parse, or a clear.
 
     // Path visualization state
+    // Protected by mutex_. Only the newest command may report a missing start.
+    uint64_t filament_op_seq_ = 0;
+    bool filament_op_left_idle_ = false;
     int filament_pos_{0};     ///< Happy Hare filament_pos value
     int bowden_progress_{-1}; ///< Bowden loading progress 0-100% (-1=unavailable, v4)
     PathSegment error_segment_{PathSegment::NONE}; ///< Inferred error location

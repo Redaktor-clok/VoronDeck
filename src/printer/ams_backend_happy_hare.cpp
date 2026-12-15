@@ -560,6 +560,9 @@ void AmsBackendHappyHare::apply_mmu_selector_locked(const happy_hare::MmuCoreDel
     // "Heating", "Checking", etc.
     if (core.action) {
         system_info_.action = ams_action_from_string(*core.action);
+        if (system_info_.action != AmsAction::IDLE) {
+            filament_op_left_idle_ = true;
+        }
         system_info_.operation_detail = *core.action;
         spdlog::trace("[AMS HappyHare] Action: {} ({})", ams_action_to_string(system_info_.action),
                       *core.action);
@@ -2407,11 +2410,27 @@ AmsError AmsBackendHappyHare::do_unload_filament(int /*slot_index*/) {
 }
 
 AmsError AmsBackendHappyHare::dispatch_filament_op(std::string cmd) {
-    // Happy Hare publishes nothing for a command it refuses (paused, disabled,
-    // bypass selected, gate mismatch) or for a pre-op G28 that fails, so the
-    // gcode error is the only end such an operation gets.
+    uint64_t op;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        op = ++filament_op_seq_;
+        filament_op_left_idle_ = system_info_.action != AmsAction::IDLE;
+    }
+    // A pre-op G28 can take many seconds. Only the payload reply comes after
+    // MMU_LOAD, MMU_UNLOAD or T<n> finishes and its queued action frames land.
     return ensure_homed_then(
-        std::move(cmd), nullptr,
+        cmd,
+        [this, op, cmd]() {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (op != filament_op_seq_ || filament_op_left_idle_ ||
+                    system_info_.action != AmsAction::IDLE) {
+                    return;
+                }
+                ++filament_op_seq_;
+            }
+            emit_event(kEventOperationIgnored, cmd);
+        },
         [this](const MoonrakerError& err) {
             spdlog::error("[AMS HappyHare] Filament operation failed: {}", err.message);
             emit_event(kEventError, err.message);

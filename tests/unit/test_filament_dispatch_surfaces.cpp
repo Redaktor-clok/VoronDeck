@@ -1194,3 +1194,16 @@ TEST_CASE_METHOD(DispatchSurfaceFixture,
     CHECK(gcode_sent_containing("UNLOAD_FILAMENT"));
     CHECK(moved_on);
 }
+
+TEST_CASE("Traditional macro parameters stay single G-code words", "[filament][dispatch]") {
+    helix::MacroParamResult args;
+    args.params = {{"S", "250"}};
+    CHECK(helix::build_macro_gcode("M604", args) == "M604 S250");
+    CHECK(helix::build_macro_gcode("M600_CUSTOM", args) == "M600_CUSTOM S=250");
+    args.params = {{"X", "-.5"}};
+    CHECK(helix::build_macro_gcode("G1", args) == "G1 X-.5");
+    for (auto value : {"1e3", "1 X5", "1..2", "-", ""}) {
+        args.params = {{"S", value}};
+        CHECK(helix::build_macro_gcode("M604", args) == "M604");
+    }
+}

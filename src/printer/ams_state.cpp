@@ -1666,6 +1666,30 @@ void AmsState::on_backend_event(int backend_index, const std::string& event,
         // so an optimistic action held over the backend's silence ends with it.
         queue_sync(true, -1, /*ends_operation=*/true);
         spdlog::warn("[AMS State] Backend error - {}", data);
+    } else if (event == AmsBackend::kEventOperationIgnored) {
+        if (backend_index != 0) {
+            queue_sync(true, -1);
+            return;
+        }
+        spdlog::warn("[AMS State] Firmware answered without starting: {}", data);
+        helix::ui::queue_update("AmsState::operation_ignored", []() {
+            if (ams_state_detail::shutting_down()) {
+                return;
+            }
+            auto& ams = AmsState::instance();
+            auto* backend = ams.get_backend();
+            if (!backend || backend->get_type() != AmsType::HAPPY_HARE ||
+                backend->get_system_info().action != AmsAction::IDLE) {
+                return;
+            }
+            // Fail the spinner before releasing a possible optimistic action:
+            // a synthetic transition to Idle must not show a success check.
+            lv_subject_set_int(&ams.ams_operation_ignored_,
+                               lv_subject_get_int(&ams.ams_operation_ignored_) + 1);
+            ams.release_optimistic_action();
+            ams.sync_from_backend();
+            ams.bump_data_revision();
+        });
     } else if (event == AmsBackend::kEventAttentionRequired) {
         // User intervention needed
         queue_sync(true, -1);

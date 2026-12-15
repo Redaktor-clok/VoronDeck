@@ -763,6 +763,10 @@ class AmsState {
         return &ams_data_revision_;
     }
 
+    lv_subject_t* get_ams_operation_ignored_subject() {
+        return &ams_operation_ignored_;
+    }
+
     /// Tick ams_data_revision. Main thread only; call it AFTER the sync it
     /// announces, so an observer that re-reads the backend sees synced values.
     void bump_data_revision() {
@@ -2477,6 +2481,7 @@ class AmsState {
     lv_subject_t backend_count_{};
     lv_subject_t active_backend_{};
     lv_subject_t ams_data_revision_{};
+    lv_subject_t ams_operation_ignored_{};
 
     // System-level subjects
     lv_subject_t ams_type_{};

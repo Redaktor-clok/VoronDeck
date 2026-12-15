@@ -8,6 +8,7 @@
 
 #include "app_globals.h"
 #include "display/lv_display_private.h" // flush_cb access
+#include "connection_state.h"
 #include "display_awake_hold.h"
 #include "display_manager.h"
 #include "display_settings_manager.h"
@@ -333,22 +334,21 @@ void DisplaySleepController::tick() {
     // display may have entered sleep BEFORE the print started, and bailing out
     // here would strand the user on a blank screen for the duration of the
     // print (debug bundle RYAQGL6C: 8 touch events, 18-minute wake delay).
-    bool inhibit_sleep_entry = false;
-    if (!DisplaySettingsManager::instance().get_sleep_while_printing()) {
-        // Lifecycle: a user who turned off sleep-while-printing wants the
-        // screen up through the pre-print homing too, which is when they are
-        // most likely to be watching.
-        const auto lifecycle = get_printer_state().print_state().get_print_lifecycle();
-        if (job_holds_machine(lifecycle)) {
-            // Reset LVGL activity timer so we don't immediately sleep when print ends
-            lv_display_trigger_activity(nullptr);
-            inhibit_sleep_entry = true;
-        }
-    }
-    // A view waiting on the user mid-operation holds the screen up regardless.
-    if (helix::display_awake_hold().is_held()) {
+    // A disconnected printer retains its last lifecycle. Stop renewing print and
+    // recovery-dialog holds when that snapshot is stale. The last activity tick
+    // still gives a transient disconnect the full configured idle timeout.
+    auto& printer = get_printer_state();
+    auto& network = printer.network_state();
+    const bool live =
+        lv_subject_get_int(network.get_printer_connection_state_subject()) ==
+            static_cast<int>(ConnectionState::CONNECTED) &&
+        lv_subject_get_int(network.get_klippy_state_subject()) == static_cast<int>(KlippyState::READY);
+    const bool inhibit_sleep_entry =
+        live && (display_awake_hold().is_held() ||
+                 (!DisplaySettingsManager::instance().get_sleep_while_printing() &&
+                  job_holds_machine(printer.print_state().get_print_lifecycle())));
+    if (inhibit_sleep_entry) {
         lv_display_trigger_activity(nullptr);
-        inhibit_sleep_entry = true;
     }
 
     // Get configured sleep timeout from settings (0 = disabled)

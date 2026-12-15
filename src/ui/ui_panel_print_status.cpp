@@ -1573,9 +1573,9 @@ void PrintStatusPanel::apply_gcode_viewer_pause() {
     if (!gcode_viewer_) {
         return;
     }
-    const bool viewer_layer = lv_subject_get_int(&gcode_viewer_mode_subject_) != 0;
+    const bool viewer_on = lv_subject_get_int(&gcode_viewer_mode_subject_) != 0;
     const bool camera_covers = lv_subject_get_int(&camera_showing_subject_) != 0;
-    helix::ui::gcode_viewer_set_paused(gcode_viewer_, !viewer_layer || camera_covers);
+    helix::ui::gcode_viewer_set_paused(gcode_viewer_, !is_active_ || !viewer_on || camera_covers);
 }
 
 void PrintStatusPanel::update_preview_camera() {

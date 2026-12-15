@@ -16,9 +16,8 @@ UiMultiselect::~UiMultiselect() {
 }
 
 UiMultiselect::UiMultiselect(UiMultiselect&& other) noexcept
-    : container_(other.container_), rows_(std::move(other.rows_)),
+    : container_(std::move(other.container_)), rows_(std::move(other.rows_)),
       on_change_(std::move(other.on_change_)), max_selected_(other.max_selected_) {
-    other.container_ = nullptr;
     // Update back-pointers
     for (auto& row : rows_) {
         row->owner = this;
@@ -28,11 +27,10 @@ UiMultiselect::UiMultiselect(UiMultiselect&& other) noexcept
 UiMultiselect& UiMultiselect::operator=(UiMultiselect&& other) noexcept {
     if (this != &other) {
         detach();
-        container_ = other.container_;
+        container_ = std::move(other.container_);
         rows_ = std::move(other.rows_);
         on_change_ = std::move(other.on_change_);
         max_selected_ = other.max_selected_;
-        other.container_ = nullptr;
         for (auto& row : rows_) {
             row->owner = this;
         }
@@ -41,17 +39,13 @@ UiMultiselect& UiMultiselect::operator=(UiMultiselect&& other) noexcept {
 }
 
 void UiMultiselect::attach(lv_obj_t* container) {
-    if (container_) {
-        detach();
-    }
+    detach();
     container_ = container;
 }
 
 void UiMultiselect::detach() {
-    if (container_) {
-        clear_rows();
-        container_ = nullptr;
-    }
+    clear_rows();
+    container_.reset();
 }
 
 void UiMultiselect::set_items(const std::vector<MultiSelectItem>& items) {
@@ -173,7 +167,7 @@ void UiMultiselect::on_row_clicked(lv_event_t* e) {
 }
 
 void UiMultiselect::update_checkbox_visual(RowData* data) {
-    if (!data || !data->checkbox)
+    if (!container_ || !data || !data->checkbox)
         return;
     if (data->selected) {
         lv_obj_add_state(data->checkbox, LV_STATE_CHECKED);
@@ -185,8 +179,8 @@ void UiMultiselect::update_checkbox_visual(RowData* data) {
 void UiMultiselect::clear_rows() {
     // Clear the vector first (frees RowData), then clean LVGL children
     rows_.clear();
-    if (container_) {
-        lv_obj_clean(container_);
+    if (lv_obj_t* container = container_.get()) {
+        lv_obj_clean(container);
     }
 }
 

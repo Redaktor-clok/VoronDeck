@@ -24,6 +24,7 @@
 
 #include "../../test_helpers/update_queue_test_access.h"
 #include "app_globals.h"
+#include "connection_state.h"
 #include "display_awake_hold.h"
 #include "display_manager.h"
 #include "display_settings_manager.h"
@@ -65,6 +66,13 @@ class SleepWhilePrintingFixture : public LVGLTestFixture {
         ds.set_display_dim_sec(1);
         ds.set_display_sleep_sec(1);
         ds.set_sleep_while_printing(false);
+        set_link(helix::ConnectionState::CONNECTED, helix::KlippyState::READY);
+    }
+
+    void set_link(helix::ConnectionState link, helix::KlippyState klippy) {
+        auto& network = printer_state.network_state();
+        lv_subject_set_int(network.get_printer_connection_state_subject(), static_cast<int>(link));
+        lv_subject_set_int(network.get_klippy_state_subject(), static_cast<int>(klippy));
     }
 
     ~SleepWhilePrintingFixture() override {
@@ -232,4 +240,39 @@ TEST_CASE("DisplayAwakeToken holds at most once and releases what it took",
     CHECK(helix::display_awake_hold().is_held());
     a.reset();
     CHECK_FALSE(helix::display_awake_hold().is_held());
+}
+
+TEST_CASE_METHOD(SleepWhilePrintingFixture, "stale printer holds expire on the normal idle timeout",
+                 "[application][display][sleep][sleep-while-printing][display-awake-hold]") {
+    using helix::ConnectionState;
+    using helix::KlippyState;
+    helix::DisplayAwakeToken token;
+    DisplayManager mgr;
+    mgr.set_dim_timeout(0);
+
+    SECTION("Moonraker drops during a print") {
+        drive_lifecycle("printing");
+        REQUIRE(lifecycle() == PrintState::Printing);
+        mgr.check_display_sleep();
+        set_link(ConnectionState::DISCONNECTED, KlippyState::READY);
+    }
+    SECTION("Klipper stops answering while Moonraker stays connected") {
+        drive_lifecycle("paused");
+        REQUIRE(lifecycle() == PrintState::Paused);
+        mgr.check_display_sleep();
+        set_link(ConnectionState::CONNECTED, KlippyState::SHUTDOWN);
+    }
+    SECTION("an open recovery dialog cannot keep an offline display up indefinitely") {
+        drive_lifecycle("standby");
+        token.acquire();
+        mgr.check_display_sleep();
+        set_link(ConnectionState::RECONNECTING, KlippyState::READY);
+    }
+
+    mgr.check_display_sleep();
+    CHECK_FALSE(mgr.is_display_sleeping());
+    idle_past_sleep_timeout(mgr);
+    mgr.check_display_sleep();
+    CHECK(mgr.is_display_sleeping());
+    DisplayManagerTestAccess::restore_display_output(mgr);
 }

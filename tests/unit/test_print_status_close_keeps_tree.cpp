@@ -326,7 +326,8 @@ TEST_CASE_METHOD(PrintStatusCloseFixture,
     lv_obj_t* viewer = PrintStatusPanelTestAccess::gcode_viewer(panel());
     REQUIRE(viewer != nullptr);
     // A print on screen has its viewer rendering.
-    helix::ui::gcode_viewer_set_paused(viewer, false);
+    PrintStatusPanelTestAccess::show_gcode_viewer(panel(), true);
+    REQUIRE_FALSE(helix::ui::gcode_viewer_is_paused(viewer));
 
     NavigationManagerTestAccess::switch_to_panel(NavigationManager::instance(), PanelId::Home);
     settle();
@@ -336,6 +337,10 @@ TEST_CASE_METHOD(PrintStatusCloseFixture,
     // A hidden viewer left rendering stalls its 2D catch-up, and the stall
     // watchdog then reports a failed preview load on whatever screen is showing.
     CHECK_FALSE(PrintStatusPanelTestAccess::is_active(panel()));
+    CHECK(helix::ui::gcode_viewer_is_paused(viewer));
+
+    // A print-state change can request the loaded preview again while Home is showing.
+    PrintStatusPanelTestAccess::show_gcode_viewer(panel(), true);
     CHECK(helix::ui::gcode_viewer_is_paused(viewer));
 }
 

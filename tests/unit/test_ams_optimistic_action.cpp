@@ -276,6 +276,7 @@ TEST_CASE_METHOD(OptimisticSidebarFixture,
                  "Happy Hare unload: the gap before mmu.action moves does not read as Idle",
                  "[ams][optimistic_action][happy_hare]") {
     auto& hh = build_hh();
+    api_.hold_acks = true;
     hh.seat(1);
     AmsState::instance().sync_from_backend();
 
@@ -320,6 +321,7 @@ TEST_CASE_METHOD(OptimisticSidebarFixture,
                  "Happy Hare: an expired hold lets the backend's Idle through",
                  "[ams][optimistic_action][happy_hare]") {
     auto& hh = build_hh();
+    api_.hold_acks = true;
     hh.seat(1);
     AmsState::instance().sync_from_backend();
 
@@ -605,3 +607,57 @@ TEST_CASE_METHOD(OptimisticSidebarFixture,
 }
 
 // =============================================================================
+
+namespace {
+int ignored_ticks() {
+    return lv_subject_get_int(AmsState::instance().get_ams_operation_ignored_subject());
+}
+void settle_queue() {
+    helix::ui::UpdateQueueTestAccess::drain_all(helix::ui::UpdateQueue::instance());
+}
+} // namespace
+
+TEST_CASE_METHOD(OptimisticSidebarFixture,
+                 "Happy Hare: a load answered without starting is reported, once",
+                 "[ams][happy_hare][backend_ignored]") {
+    auto& hh = build_hh();
+    api_.hold_acks = true;
+    const int before = ignored_ticks();
+
+    SECTION("the firmware ignores it: ok with the action still Idle") {
+        REQUIRE(hh.load_filament(1).success());
+        api_.ack_held();
+        settle_queue();
+        CHECK(ignored_ticks() == before + 1);
+    }
+    SECTION("an older reply cannot fail the next dispatch") {
+        REQUIRE(hh.load_filament(1).success());
+        REQUIRE(api_.held_acks.size() == 1);
+        auto old = std::move(api_.held_acks.front());
+        api_.held_acks.clear();
+        REQUIRE(hh.load_filament(2).success());
+        old();
+        settle_queue();
+        CHECK(ignored_ticks() == before);
+        api_.ack_held();
+        settle_queue();
+        CHECK(ignored_ticks() == before + 1);
+    }
+    SECTION("an unhomed printer homes first, then the load runs") {
+        hh.homed = false;
+        REQUIRE(hh.load_filament(1).success());
+        REQUIRE(api_.sent.size() == 1);
+        CHECK(api_.sent[0] == "G28");
+        api_.ack_held(); // the G28 answers about 19 s later
+        settle_queue();
+        CHECK(ignored_ticks() == before);
+        REQUIRE(api_.sent.size() == 2);
+        CHECK(api_.sent[1].find("MMU_LOAD") != std::string::npos);
+        hh.feed_mmu({{"action", "Loading"}});
+        hh.feed_mmu({{"action", "Idle"}});
+        api_.ack_held();
+        settle_queue();
+        CHECK(ignored_ticks() == before);
+        CHECK(api_.sent.size() == 2);
+    }
+}

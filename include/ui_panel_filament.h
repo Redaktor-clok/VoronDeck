@@ -469,6 +469,7 @@ class FilamentPanel : public PanelBase {
     void schedule_op_timer(uint32_t delay_ms, lv_timer_cb_t cb); ///< (re)arm shared op timer
     void cancel_op_revert_timer();
     void begin_operation_guard();    ///< arm operation_guard_ with the shared timeout handler
+    void handle_backend_not_started();
     void handle_operation_timeout(); ///< main-thread: toast + tear down the stalled op
 
     // Extrude length state
@@ -598,6 +599,7 @@ class FilamentPanel : public PanelBase {
     ObserverGuard ams_type_observer_;       ///< Adjusts temp card size when AMS hidden
     ObserverGuard chamber_temp_observer_;   ///< Chamber temperature observer
     ObserverGuard chamber_target_observer_; ///< Chamber target temperature observer
+    ObserverGuard ams_ignored_observer_;
     ObserverGuard ams_action_observer_; ///< Ends operation guard when AMS action returns to idle
     ObserverGuard
         orientation_observer_; ///< Rebinds widgets after the portrait/landscape <if> rebuild

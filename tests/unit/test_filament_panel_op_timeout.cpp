@@ -95,7 +95,9 @@ class StubBackend : public helix::AmsBackendMock {
     [[nodiscard]] bool slot_has_filament_at_toolhead(int slot) const override {
         return slot == loaded_slot_;
     }
+    int load_calls = 0;
     helix::AmsError load_filament(int) override {
+        ++load_calls;
         return helix::AmsErrorHelper::success();
     }
     helix::AmsError unload_filament(int) override {
@@ -283,6 +285,24 @@ TEST_CASE_METHOD(LVGLUITestFixture, "#1183: AmsAction::IDLE still completes the 
 
     CHECK_FALSE(TA::operation_active(*h.panel));
     CHECK(TA::op_load_state(*h.panel) == 2); // done/checkmark, not merely non-busy
+    CHECK_FALSE(TA::backend_op_active(*h.panel));
+    CHECK_FALSE(TA::op_in_flight(*h.panel));
+}
+
+TEST_CASE_METHOD(LVGLUITestFixture, "A firmware-ignored load clears its spinner without success",
+                 "[ui_integration][filament][backend_ignored]") {
+    TimeoutHarness h(*this);
+    TA::execute_load(*h.panel);
+    REQUIRE(TA::op_load_state(*h.panel) == 1);
+    process_lvgl(30000);
+    REQUIRE(TA::operation_active(*h.panel));
+    TA::handle_load_button(*h.panel);
+    CHECK(h.mock->load_calls == 1);
+    auto* ignored = helix::AmsState::instance().get_ams_operation_ignored_subject();
+    lv_subject_set_int(ignored, lv_subject_get_int(ignored) + 1);
+    process_lvgl(600);
+    CHECK(TA::op_load_state(*h.panel) == 0);
+    CHECK_FALSE(TA::operation_active(*h.panel));
     CHECK_FALSE(TA::backend_op_active(*h.panel));
     CHECK_FALSE(TA::op_in_flight(*h.panel));
 }

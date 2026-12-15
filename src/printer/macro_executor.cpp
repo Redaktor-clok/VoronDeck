@@ -132,8 +132,31 @@ std::string build_macro_gcode(const std::string& macro_name, const MacroParamRes
     }
 
     gcode += macro_name;
+    // Klipper splits traditional words at letters. Reject values that could add another axis.
+    const auto letter = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+    const auto number = [](std::string_view s) {
+        bool digit = false, dot = false;
+        for (char c : s) {
+            if (c >= '0' && c <= '9') {
+                digit = true;
+            } else if (c == '.' && !dot) {
+                dot = true;
+            } else {
+                return false;
+            }
+        }
+        return digit;
+    };
+    const bool traditional = macro_name.size() > 1 && letter(macro_name.front()) &&
+                             std::isdigit(static_cast<unsigned char>(macro_name[1])) &&
+                             number(std::string_view(macro_name).substr(1));
     for (const auto& [key, value] : result.params) {
-        gcode += " " + key + "=" + value;
+        if (!traditional) {
+            gcode += " " + key + "=" + value;
+        } else if (key.size() == 1 && letter(key.front()) &&
+                   number(std::string_view(value).substr(value.find_first_of("+-") == 0 ? 1 : 0))) {
+            gcode += " " + key + value;
+        }
     }
 
     return gcode;

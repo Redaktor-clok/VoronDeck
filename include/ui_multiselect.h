@@ -20,6 +20,8 @@
  *   multiselect.set_on_change([](const std::string& key, bool selected) { ... });
  */
 
+#include "ui_widget_ref.h"
+
 #include "lvgl/lvgl.h"
 
 #include <functional>
@@ -127,7 +129,7 @@ class UiMultiselect {
 
     /// Whether the widget is attached to a container
     bool is_attached() const {
-        return container_ != nullptr;
+        return container_.get() != nullptr;
     }
 
     /// Number of items
@@ -146,7 +148,7 @@ class UiMultiselect {
         UiMultiselect* owner = nullptr; // Back-pointer for static callback
     };
 
-    lv_obj_t* container_ = nullptr;
+    WeakWidget container_;
     std::vector<std::unique_ptr<RowData>> rows_;
     MultiSelectCallback on_change_;
     size_t max_selected_ = 0;
