@@ -169,8 +169,8 @@ struct BackendCaps {
         //     toolchange verb (unload + load).
         //   - CFS cannot reach it — its slots are mapped 1:1 to tools, so
         //     mapped_tool is never < 0.
-        // Happy Hare is the one backend whose load_filament() is a plain
-        // `MMU_LOAD GATE={n}`, and it is also the one the UI is forbidden to help:
+        // Happy Hare chooses MMU_LOAD or a mapped tool in its backend.
+        // The UI must never prepend an unload:
         // allows_implicit_chaining() is false there precisely so the screen sends
         // one command per user action and lets the firmware refuse (#1229). An
         // unasked-for eject is the harm that rule exists to prevent, and it is

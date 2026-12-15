@@ -2374,26 +2374,36 @@ void AmsBackendHappyHare::reapply_overrides() {
 // execute_gcode() provided by AmsSubscriptionBackend
 
 AmsError AmsBackendHappyHare::do_load_filament(int slot_index) {
+    std::string cmd = "MMU_LOAD";
     {
         std::lock_guard<std::mutex> lock(mutex_);
-
-        AmsError gate_valid = validate_slot_index_locked(slot_index);
-        if (!gate_valid) {
-            return gate_valid;
+        if (auto valid = validate_slot_index_locked(slot_index); !valid) {
+            return valid;
         }
-
-        // Check if slot has filament available
         const auto* entry = slots_.get(slot_index);
         if (entry && entry->info.status == SlotStatus::EMPTY) {
             return AmsErrorHelper::slot_not_available(lane_noun(), slot_index);
         }
+        // MMU_LOAD ignores GATE. For a different gate use the firmware's tool map,
+        // never the provisional identity map installed during initialization.
+        if (system_info_.current_slot != slot_index) {
+            const auto& map = system_info_.tool_to_slot_map;
+            const auto first = std::find(map.begin(), map.end(), slot_index);
+            if (!slots_.firmware_mapping_generation() || first == map.end() ||
+                static_cast<int>(map.size()) != system_info_.total_slots) {
+                return AmsErrorHelper::slot_ineligible(lane_noun(), slot_index,
+                                                       "This slot feeds no tool");
+            }
+            int tool = system_info_.current_tool;
+            if (tool < 0 || tool >= system_info_.total_slots || map[tool] != slot_index) {
+                tool = static_cast<int>(first - map.begin());
+            }
+            // HEAD_LABEL_OK: Happy Hare changes lanes with a tool command.
+            cmd = fmt::format("T{}", tool);
+        }
     }
-
-    // Send MMU_LOAD GATE={n} command (Happy Hare uses "gate" in its API)
-    const std::string cmd = fmt::format("MMU_LOAD GATE={}", slot_index);
-
-    spdlog::info("[AMS HappyHare] Loading from slot {}", slot_index);
-    return dispatch_filament_op(cmd);
+    spdlog::info("[AMS HappyHare] Loading slot {} via {}", slot_index, cmd);
+    return dispatch_filament_op(std::move(cmd));
 }
 
 AmsError AmsBackendHappyHare::do_unload_filament(int /*slot_index*/) {

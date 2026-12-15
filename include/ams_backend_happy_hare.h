@@ -41,7 +41,7 @@ class HappyHareTestAccess;
  * - printer.mmu.gate_material (array[string]): "PLA", "PETG", etc.
  *
  * G-code Commands:
- * - MMU_LOAD GATE={n}   - Load filament from specified gate
+ * - MMU_LOAD            - Load the selected gate; T<n> selects a mapped gate
  * - MMU_UNLOAD          - Unload current filament
  * - MMU_SELECT GATE={n} - Select gate without loading
  * - T{n}                - Tool change (unload + load)

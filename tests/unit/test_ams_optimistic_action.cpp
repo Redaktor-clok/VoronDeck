@@ -78,6 +78,9 @@ class HhOptimisticBackend : public AmsBackendHappyHare {
         }
         system_info_.units.push_back(unit);
         system_info_.total_slots = 4;
+        system_info_.tool_to_slot_map = {0, 1, 2, 3};
+        HappyHareTestAccess::slots(*this).set_tool_map(
+            system_info_.tool_to_slot_map, printer::SlotRegistry::MappingSource::Firmware);
         running_ = true;
     }
 
@@ -490,7 +493,7 @@ TEST_CASE_METHOD(OptimisticSidebarFixture,
     set_nozzle(220, 220);
     CHECK_FALSE(heater_.get().pending());
     REQUIRE(api_.sent.size() == 1);
-    CHECK(api_.sent[0].find("MMU_LOAD") != std::string::npos);
+    CHECK(api_.sent[0] == "T1");
 }
 
 TEST_CASE_METHOD(OptimisticSidebarFixture,
@@ -540,7 +543,7 @@ TEST_CASE_METHOD(OptimisticSidebarFixture,
 
     set_nozzle(220, 220);
     REQUIRE(api_.sent.size() == 1);
-    CHECK(api_.sent[0].find("MMU_LOAD") != std::string::npos);
+    CHECK(api_.sent[0] == "T1");
 }
 
 TEST_CASE_METHOD(OptimisticSidebarFixture,
@@ -652,7 +655,7 @@ TEST_CASE_METHOD(OptimisticSidebarFixture,
         settle_queue();
         CHECK(ignored_ticks() == before);
         REQUIRE(api_.sent.size() == 2);
-        CHECK(api_.sent[1].find("MMU_LOAD") != std::string::npos);
+        CHECK(api_.sent[1] == "T1");
         hh.feed_mmu({{"action", "Loading"}});
         hh.feed_mmu({{"action", "Idle"}});
         api_.ack_held();

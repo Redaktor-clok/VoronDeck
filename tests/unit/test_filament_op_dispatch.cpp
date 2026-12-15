@@ -329,8 +329,8 @@ TEST_CASE("plan_load: a seated machine with no tool mapping loads the slot anywa
     // stepper showed a swap, and nothing ever loaded. One command now goes to
     // the backend and the firmware decides: ACE's change_tool() IS
     // load_filament(), QIDI's load_filament() retracts the seated slot itself,
-    // and AFC's is `CHANGE_TOOL LANE={n}`. Happy Hare's `MMU_LOAD GATE={n}` will
-    // refuse, which is what allows_implicit_chaining()==false asks for (#1229).
+    // and AFC's is `CHANGE_TOOL LANE={n}`. Happy Hare refuses an unmapped
+    // non-selected gate without an implicit unload (#1229).
     AmsSystemInfo sys = make_sys(4, /*current_slot=*/0, /*mapped_tools=*/{0, -1, -1, -1});
     BackendCaps seated = fresh_ams();
     seated.needs_unload_before_load = true;

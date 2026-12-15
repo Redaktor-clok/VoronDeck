@@ -622,16 +622,13 @@ TEST_CASE("Happy Hare persistence: clearing one field names it empty",
     REQUIRE_FALSE(helper.has_gcode_containing("NAME="));
 }
 
-// ============================================================================
 // Clear Spool - the full gate-map wipe
-// ============================================================================
 //
 // The Clear Spool funnel (ui_ams_detail CLEAR_SPOOL) hands the backend a copy
 // of the slot with every identity field blanked. Happy Hare keeps omitted
 // params at their current value, so the clear must name each writable field
 // with an explicit empty value: that is the only form that empties MATERIAL,
 // COLOR, NAME and VENDOR on every HH version.
-// ============================================================================
 
 /// The SlotInfo ui_ams_detail's CLEAR_SPOOL arm hands commit_slot_edit(): a
 /// copy of the live slot with every identity field blanked and the Spoolman
@@ -871,9 +868,7 @@ TEST_CASE("Happy Hare reset_tool_mappings sends one identity MMU_TTG_MAP per too
     }
 }
 
-// ============================================================================
 // Endless spool
-// ============================================================================
 
 TEST_CASE("Happy Hare endless spool edits on a single unit send MMU_ENDLESS_SPOOL",
           "[ams][happy_hare][endless_spool]") {
@@ -948,6 +943,51 @@ TEST_CASE("Happy Hare endless spool is read-only on multi-unit",
     CHECK(result.result == AmsResult::NOT_SUPPORTED);
     CHECK_FALSE(helper.set_endless_spool_enabled(true).success());
     CHECK(helper.captured_gcodes.empty());
+}
+
+TEST_CASE("Happy Hare loads the requested gate with one command", "[ams][happy_hare][2328]") {
+    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg;
+    auto& helper = *helper_reg;
+    helper.initialize_test_gates(4);
+    helper.set_running(true);
+    helper.set_current_slot(3);
+
+    SECTION("no firmware map: the initial identity map is not evidence") {
+        CHECK_FALSE(helper.load_filament(0).success());
+        CHECK(helper.captured_gcodes.empty());
+    }
+    SECTION("the selected gate needs no map") {
+        REQUIRE(helper.load_filament(3).success());
+        CHECK(helper.captured_gcodes == std::vector<std::string>{"MMU_LOAD"});
+    }
+    SECTION("load follows the selector and the live tool map") {
+        struct Row {
+            int gate, tool;
+            std::vector<int> map;
+            const char* command;
+        };
+        const Row rows[] = {
+            {3, 3, {0, 1, 2, 3}, "T0"}, {3, 3, {2, 1, 0, 3}, "T2"},
+            {3, 1, {0, 0, 2, 3}, "T1"}, {3, 3, {0, 0, 2, 3}, "T0"},
+            {-2, -2, {2, 1, 0, 3}, "T2"}, {0, 0, {0, 1, 2, 3}, "MMU_LOAD"},
+            {3, 3, {1, 1, 2, 3}, ""}, {3, 3, {0, 1}, ""},
+        };
+        for (const auto& row : rows) {
+            CAPTURE(row.gate, row.tool, row.map);
+            helper.feed_mmu_status({{"gate", row.gate}, {"tool", row.tool},
+                                    {"ttg_map", row.map}, {"filament", "Unloaded"}});
+            helper.captured_gcodes.clear();
+            auto result = helper.load_filament(0);
+            helix::ui::UpdateQueue::instance().drain();
+            if (*row.command) {
+                CHECK(result.success());
+                CHECK(helper.captured_gcodes == std::vector<std::string>{row.command});
+            } else {
+                CHECK_FALSE(result.success());
+                CHECK(helper.captured_gcodes.empty());
+            }
+        }
+    }
 }
 
 // Bypass: Happy Hare's selector sits on the bypass position and reports gate -2.
@@ -1042,9 +1082,7 @@ TEST_CASE("Happy Hare eject_lane and clear_fault address one gate or refuse",
     }
 }
 
-// ============================================================================
 // recover_with_state() Tests
-// ============================================================================
 
 namespace {
 helix::RecoverStateRequest recover_req(int slot, bool bypass, std::optional<bool> loaded) {
@@ -1156,9 +1194,7 @@ TEST_CASE("Happy Hare error-popup Recover lets HH detect the filament position",
     CHECK(recover_gcode == "MMU_RECOVER");
 }
 
-// ============================================================================
 // preload_lane() Tests
-// ============================================================================
 
 TEST_CASE("Happy Hare preload_lane sends MMU_PRELOAD for the gate", "[ams][happy_hare][preload]") {
     helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg;
@@ -2108,9 +2144,7 @@ TEST_CASE("Happy Hare reports the manages_active_spool the shared case table cla
     CHECK_FALSE(helper.manages_active_spool());
 }
 
-// ============================================================================
 // Live heater temp/target from Moonraker status
-// ============================================================================
 
 TEST_CASE("Happy Hare parses live filament_heater temp/target", "[ams][happy_hare][v4]") {
     helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg;
@@ -2168,9 +2202,7 @@ TEST_CASE_METHOD(AmsBackendHappyHareTestHelper, "gate_color hex string fallback"
     REQUIRE(info.units[0].slots[2].color_rgb == 0x042F56);
 }
 
-// ============================================================================
 // EMU aggregate sensor format
-// ============================================================================
 
 TEST_CASE_METHOD(AmsBackendHappyHareTestHelper, "EMU aggregate sensor format",
                  "[ams][happy_hare][emu]") {
@@ -2229,10 +2261,8 @@ TEST_CASE_METHOD(AmsBackendHappyHareTestHelper,
     }
 }
 
-// ============================================================================
 // EMU gate_filament_name parsing — EMU sends filament names via
 // gate_filament_name instead of gate_name
-// ============================================================================
 
 TEST_CASE_METHOD(AmsBackendHappyHareTestHelper, "EMU gate_filament_name parsing",
                  "[ams][happy_hare][emu]") {
@@ -2256,10 +2286,8 @@ TEST_CASE_METHOD(AmsBackendHappyHareTestHelper, "EMU gate_filament_name parsing"
     }
 }
 
-// ============================================================================
 // Full EMU integration test — validates all EMU parsing fixes together
 // using real data from an EMU user's Moonraker dump
-// ============================================================================
 
 TEST_CASE_METHOD(AmsBackendHappyHareTestHelper, "Full EMU status integration",
                  "[ams][happy_hare][emu]") {
@@ -2394,9 +2422,7 @@ TEST_CASE("EncoderClogInfo: clog percentage is the detection length used, clampe
     }
 }
 
-// ============================================================================
 // Encoder + Flowguard JSON Parsing Tests
-// ============================================================================
 
 TEST_CASE("Happy Hare: parse full encoder object into encoder_info", "[ams][happy_hare][clog]") {
     helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg;
@@ -3034,9 +3060,7 @@ TEST_CASE_METHOD(LVGLTestFixture,
     ams.set_backend(nullptr);
 }
 
-// ============================================================================
 // Override store — user identity Happy Hare's gate map cannot hold
-// ============================================================================
 //
 // Same rationale as AFC (see test_ams_backend_afc.cpp): Happy Hare's gate map
 // carries spool_id / material / colour, but not brand, spool_name,
@@ -3329,9 +3353,7 @@ TEST_CASE("HappyHare persist_override wires nozzle/bed temps into the override",
     CHECK(ovr.nozzle_temp == 240); // midpoint of min/max
 }
 
-// ============================================================================
 // Bypass: Happy Hare has to answer for itself, same as AFC (#1229)
-// ============================================================================
 //
 // The twin of "AFC enable_bypass refuses while filament is at the toolhead" in
 // test_ams_backend_afc.cpp. allows_implicit_chaining() == false means the
@@ -3402,7 +3424,6 @@ TEST_CASE("Happy Hare enable_bypass refuses unless the filament is parked",
     }
 }
 
-// ============================================================================
 // Happy Hare v4 machine-field layout
 //
 // v3 puts filament_heater / environment_sensor directly on [mmu_machine] in
@@ -3411,7 +3432,6 @@ TEST_CASE("Happy Hare enable_bypass refuses unless the filament is parked",
 // status object. Reading configfile alone finds a populated-looking object with
 // none of the fields in it, so the miss is silent: no warning, no log, just an
 // environment indicator that never fills in.
-// ============================================================================
 
 TEST_CASE("Happy Hare v4 takes machine fields from live status, not configfile",
           "[ams][happy_hare][1479]") {
@@ -3657,9 +3677,7 @@ TEST_CASE("Happy Hare marks a persisted edit as the user's own",
     CHECK(helix::ams::declares_material(overrides.at(0)));
 }
 
-// ============================================================================
 // Maintenance / accessories device actions
-// ============================================================================
 
 TEST_CASE("Happy Hare motors toggle turns motors on and off without homing",
           "[ams][happy_hare][device_actions]") {
@@ -3796,12 +3814,10 @@ TEST_CASE("Happy Hare machine-motion actions are refused while a print holds the
     CHECK(helper.has_gcode_containing("MMU_CALIBRATE_BOWDEN"));
 }
 
-// ============================================================================
 // Real Happy Hare fault shapes (#1323). HH publishes no Error action: a fault
 // in a print is print_state pause_locked plus reason_for_pause, announced by
 // `!! MMU issue detected. ...\nReason: <reason>`; outside a print nothing
 // pauses and the only signal is `!! MMU issue: <reason>`.
-// ============================================================================
 
 namespace {
 bool has_recovery(const helix::ErrorEvent& ev, const std::string& tag) {
@@ -4113,9 +4129,7 @@ TEST_CASE_METHOD(LVGLUITestFixture, "An unrelated firmware prompt survives the H
     helix::ActionPromptManager::set_instance(nullptr);
 }
 
-// ============================================================================
 // Connect-time configfile query
-// ============================================================================
 
 namespace {
 
@@ -4182,13 +4196,11 @@ TEST_CASE("Happy Hare connect asks configfile once and applies it to every reade
     CHECK(HappyHareTestAccess::config_defaults(helper).loaded);
 }
 
-// ============================================================================
 // Golden sequence: one full printer.mmu frame, then the deltas a Happy Hare box
 // sends for a load, an unload, a pause and its resume, a gate insert, hex-only
 // gate colours, per-gate drying and a topology change. Each frame is pinned as
 // a text snapshot of everything the parse leaves behind plus the effects it
 // dispatches.
-// ============================================================================
 
 namespace {
 
@@ -4564,9 +4576,7 @@ TEST_CASE_METHOD(HappyHareGoldenFixture, "Happy Hare golden status sequence",
     CHECK(all == kHappyHareGolden);
 }
 
-// ============================================================================
 // Happy Hare v4
-// ============================================================================
 
 namespace {
 
@@ -4986,9 +4996,7 @@ TEST_CASE("Happy Hare v4 shows the selected gate's eSpooler operation",
     CHECK(helper.get_system_info().espooler_state.empty());
 }
 
-// ============================================================================
 // Multi-unit from mmu_machine
-// ============================================================================
 
 TEST_CASE("Happy Hare takes each unit's split, name and topology from mmu_machine",
           "[ams][happy_hare][hh_multi_unit]") {
@@ -5171,9 +5179,7 @@ TEST_CASE("Happy Hare clog detection mode command on v3 and a single v4 unit",
     }
 }
 
-// ============================================================================
 // v4 per-unit guards
-// ============================================================================
 
 namespace {
 
@@ -5417,9 +5423,7 @@ TEST_CASE("Happy Hare v4 shows no bypass before its units are known", "[ams][hap
     CHECK(helper.get_system_info().supports_bypass); // the ERCF has one
 }
 
-// ============================================================================
 // Version bands and round-3 guards
-// ============================================================================
 
 namespace {
 
@@ -6066,9 +6070,7 @@ TEST_CASE("Happy Hare leaves an unloaded from_buffer gate as FROM_BUFFER",
     CHECK(hh.get_slot_info(2).status == SlotStatus::FROM_BUFFER);
 }
 
-// ============================================================================
 // Hole 2: gate / filament arrive without gate_status
-// ============================================================================
 
 TEST_CASE("Happy Hare moves the LOADED stamp on a gate-only delta", "[ams][happy_hare][1199]") {
     helix::AmsBackendHappyHareTestHelper hh;
@@ -6104,9 +6106,7 @@ TEST_CASE("Happy Hare moves the LOADED stamp on a gate-only delta", "[ams][happy
     }
 }
 
-// ============================================================================
 // Where the aggregate and the per-gate status legitimately disagree
-// ============================================================================
 
 TEST_CASE("Happy Hare does not paint an empty gate as loaded", "[ams][happy_hare][1199]") {
     // gate_status 0 after a runout is real information: the gate has nothing
