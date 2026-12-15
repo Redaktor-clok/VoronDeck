@@ -106,7 +106,10 @@ void GuidedLoadModal::register_callbacks() {
 
 void GuidedLoadModal::on_show() {
     auto& sensors = FilamentSensorManager::instance();
-    lv_subject_t* runout = sensors.get_runout_detected_subject();
+    auto* head = sensors.get_toolhead_detected_subject();
+    auto* runout = head && use_toolhead_for_feed(lv_subject_get_int(head))
+                       ? head
+                       : sensors.get_runout_detected_subject();
     if (!runout) {
         return;
     }

@@ -22,6 +22,11 @@
 
 namespace helix {
 
+// Only a live toolhead reading can locate the filament at the extruder gears.
+constexpr bool use_toolhead_for_feed(int state) {
+    return state == 0 || state == 1;
+}
+
 enum class GuidedLoadStage {
     AwaitPush,     ///< The macro stopped; the user pushes filament into the extruder.
     Feeding,       ///< Extruding to the nozzle (feed or retry in flight).

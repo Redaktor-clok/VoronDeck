@@ -181,3 +181,10 @@ TEST_CASE("Retired firmware macros have no guided load scripts", "[guided_load]"
     CHECK_FALSE(guided_load_example().has_value());
     CHECK(restore_after("M603").empty());
 }
+
+TEST_CASE("Guided feed prefers a live toolhead sensor to upstream runout", "[guided_load]") {
+    CHECK(helix::use_toolhead_for_feed(0));
+    CHECK(helix::use_toolhead_for_feed(1));
+    CHECK_FALSE(helix::use_toolhead_for_feed(-1));
+    CHECK_FALSE(helix::use_toolhead_for_feed(2));
+}
