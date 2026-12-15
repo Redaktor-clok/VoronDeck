@@ -563,7 +563,7 @@ TEST_CASE_METHOD(OptimisticSidebarFixture,
 
     set_nozzle(220, 220);
     REQUIRE(api_.sent.size() == 1);
-    CHECK(api_.sent[0].find("GATE=2") != std::string::npos);
+    CHECK(api_.sent[0] == "T2");
 }
 
 TEST_CASE_METHOD(OptimisticSidebarFixture,
