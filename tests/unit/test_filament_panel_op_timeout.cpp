@@ -2,42 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
  * @file test_filament_panel_op_timeout.cpp
- * @brief Regression guard (#1183): a filament operation that never reports back
- *        must not leave its button spinning forever. A second section at the
- *        bottom covers the mirror-image defect — an operation that reports back
- *        `ok` for a macro that aborted part-way through.
- *
- * Run with: ./build/bin/helix-tests "[ui_integration][filament][regression][1183]"
- *
- * Two defects, both reproduced against a real FilamentPanel built from
- * filament_panel.xml over a recording AMS backend:
- *
- *   1. Every operation_guard_.begin() callsite used to pass a capture-nothing
- *      lambda that only raised a toast. OperationTimeoutGuard clears its own
- *      filament_operation_in_progress subject, so the buttons re-enabled at 120s,
- *      but the per-op state subject (filament_op_*_state: 0 idle / 1 busy / 2 done)
- *      stayed at 1 for the rest of the session and backend_op_active_ /
- *      op_in_flight_ stayed set. The shared handle_operation_timeout() now fails
- *      whichever op is showing busy.
- *
- *   2. The AMS completion observer accepted only AmsAction::IDLE. AFC's
- *      stuck-action backstop resolves a wedged operation to AmsAction::ERROR and
- *      nothing else, so on this panel it did nothing at all and the spinner ran
- *      until the timeout. ERROR now terminates the op via op_failed().
- *
- * The timeout is driven by re-arming the guard's REAL timer (period 1ms +
- * lv_timer_ready) rather than waiting out the 120s budget, so the handler under
- * test is the one the production callsite installed — a callsite that regresses to
- * the old lambda fails these tests.
- *
- * Mutation checks (each must break exactly the listed test):
- *   - restore the capture-nothing lambda at a begin() callsite  -> "times out"
- *     tests for that path fail
- *   - make handle_operation_timeout() clear the flags but not the op state
- *     -> "spinner stops" tests fail, "starts clean" still passes
- *   - drop the ERROR branch in ams_action_observer_ -> the ERROR test fails
- *   - make the ERROR branch call op_succeeded() -> the ERROR test fails (state
- *     lands on 2/done, not 0/idle)
+ * @brief Exercise a real FilamentPanel and recording backend with stalled,
+ * failed and successful operations. A timeout must clear the spinner and
+ * in-flight flags without resetting the backend (#1183). A macro that fails
+ * before Moonraker replies ok must never show a success checkmark.
  */
 
 #include "ui_panel_filament.h"
@@ -167,12 +135,15 @@ struct TimeoutHarness {
         lv_dropdown_set_selected(dd, static_cast<uint32_t>(idx));
     }
 
-    /// Fire the guard's armed timer now instead of at the 120s budget.
-    void fire_operation_timeout() {
+    void arm_timeout_now() {
         lv_timer_t* t = TA::operation_timer(*panel);
         REQUIRE(t != nullptr);
         lv_timer_set_period(t, 1);
         lv_timer_ready(t);
+    }
+
+    void fire_operation_timeout() {
+        arm_timeout_now();
         fx.process_lvgl(20);
     }
 
@@ -180,6 +151,29 @@ struct TimeoutHarness {
         lv_subject_set_int(helix::AmsState::instance().get_ams_action_subject(),
                            static_cast<int>(a));
         fx.process_lvgl(settle_ms);
+    }
+
+    void check_load_finished(int expected) {
+        CHECK_FALSE(TA::operation_active(*panel));
+        CHECK(TA::op_load_state(*panel) == expected);
+        CHECK_FALSE(TA::backend_op_active(*panel));
+        CHECK_FALSE(TA::op_in_flight(*panel));
+    }
+
+    void check_backend_result(AmsAction result, int expected) {
+        TA::execute_load(*panel);
+        REQUIRE(TA::operation_active(*panel));
+        publish_action(AmsAction::LOADING, 10);
+        publish_action(result, 600); // past kMinSpinnerVisibleMs
+        check_load_finished(expected);
+    }
+
+    void check_next_load_succeeds() {
+        TA::execute_load(*panel);
+        REQUIRE(TA::op_load_state(*panel) == 1);
+        publish_action(AmsAction::LOADING, 10);
+        publish_action(AmsAction::IDLE, 600);
+        CHECK(TA::op_load_state(*panel) == 2);
     }
 
     ~TimeoutHarness() {
@@ -257,18 +251,7 @@ TEST_CASE_METHOD(LVGLUITestFixture, "#1183: AmsAction::ERROR ends the operation 
     // nothing on this panel and the spinner ran to the 120s timeout.
     TimeoutHarness h(*this);
 
-    TA::execute_load(*h.panel);
-    REQUIRE(TA::operation_active(*h.panel));
-
-    h.publish_action(AmsAction::LOADING, 10);
-    h.publish_action(AmsAction::ERROR, 600); // > kMinSpinnerVisibleMs, so a
-                                             // mistaken op_succeeded() would have
-                                             // reached the done state by now
-
-    CHECK_FALSE(TA::operation_active(*h.panel));
-    CHECK(TA::op_load_state(*h.panel) == 0); // idle, NOT 2/done
-    CHECK_FALSE(TA::backend_op_active(*h.panel));
-    CHECK_FALSE(TA::op_in_flight(*h.panel));
+    h.check_backend_result(AmsAction::ERROR, 0);
 }
 
 TEST_CASE_METHOD(LVGLUITestFixture, "#1183: AmsAction::IDLE still completes the op as a success",
@@ -277,16 +260,7 @@ TEST_CASE_METHOD(LVGLUITestFixture, "#1183: AmsAction::IDLE still completes the 
     // checkmark (state 2), which is what distinguishes it from op_failed().
     TimeoutHarness h(*this);
 
-    TA::execute_load(*h.panel);
-    REQUIRE(TA::operation_active(*h.panel));
-
-    h.publish_action(AmsAction::LOADING, 10);
-    h.publish_action(AmsAction::IDLE, 600); // clears the min-spinner floor
-
-    CHECK_FALSE(TA::operation_active(*h.panel));
-    CHECK(TA::op_load_state(*h.panel) == 2); // done/checkmark, not merely non-busy
-    CHECK_FALSE(TA::backend_op_active(*h.panel));
-    CHECK_FALSE(TA::op_in_flight(*h.panel));
+    h.check_backend_result(AmsAction::IDLE, 2);
 }
 
 TEST_CASE_METHOD(LVGLUITestFixture, "A firmware-ignored load clears its spinner without success",
@@ -301,23 +275,13 @@ TEST_CASE_METHOD(LVGLUITestFixture, "A firmware-ignored load clears its spinner 
     auto* ignored = helix::AmsState::instance().get_ams_operation_ignored_subject();
     lv_subject_set_int(ignored, lv_subject_get_int(ignored) + 1);
     process_lvgl(600);
-    CHECK(TA::op_load_state(*h.panel) == 0);
-    CHECK_FALSE(TA::operation_active(*h.panel));
-    CHECK_FALSE(TA::backend_op_active(*h.panel));
-    CHECK_FALSE(TA::op_in_flight(*h.panel));
+    h.check_load_finished(0);
 }
 
 TEST_CASE_METHOD(LVGLUITestFixture, "#1183: a timed-out gcode op stops its spinner too",
                  "[ui_integration][filament][regression][1183]") {
-    // Extrude is one of the six non-backend begin() callsites (raw gcode, no AMS
-    // completion observer involved). It proves the shared handler reached every
-    // callsite, not just the two backend ones.
-    //
-    // The test API is disconnected, so execute_gcode's error callback fires
-    // synchronously and queues an op_failed via async_call. Freezing the update
-    // queue parks that callback so the ONLY thing that can clear the spinner is
-    // the timeout handler — otherwise the assertion would pass on the error path
-    // and survive every mutation.
+    // Freeze the disconnected API's queued error so only the real guard
+    // timer can end the raw G-code operation.
     TimeoutHarness h(*this);
 
     {
@@ -327,12 +291,7 @@ TEST_CASE_METHOD(LVGLUITestFixture, "#1183: a timed-out gcode op stops its spinn
         REQUIRE(TA::operation_active(*h.panel));
         REQUIRE(TA::op_extrude_state(*h.panel) == 1);
 
-        lv_timer_t* t = TA::operation_timer(*h.panel);
-        REQUIRE(t != nullptr);
-        lv_timer_set_period(t, 1);
-        lv_timer_ready(t);
-        // The frozen callback sits in the freeze buffer, which drain() does not
-        // touch, so this only runs the timeout timer.
+        h.arm_timeout_now();
         lv_timer_handler_safe();
 
         CHECK(TA::op_extrude_state(*h.panel) == 0);
@@ -342,33 +301,9 @@ TEST_CASE_METHOD(LVGLUITestFixture, "#1183: a timed-out gcode op stops its spinn
     process_lvgl(20); // let the thawed error callback drain before teardown
 }
 
-// ============================================================================
-// Unknown-command abort
-//
-// Run with: ./build/bin/helix-tests "[ui_integration][filament][unknown_command]"
-//
-// Captured verbatim from a live BoxTurtle rig; see test_afc_console_corpus.cpp
-// and docs/devel/FILAMENT_MANAGEMENT.md § "AFC console response contract".
-//
-//     PURGE_FILAMENT
-//     // Unknown command:"STATUS_PURGING"
-//
-// The user's purge_filament macro aborts on line 4 of its own body because their
-// LED config has no STATUS_PURGING. Klipper reports that through respond_info —
-// a `//` line, NOT `!!` — and Moonraker still returns `ok` for the script, so the
-// success callback fires and the button shows a green checkmark for a macro that
-// did nothing. It happened four times in the captured window.
-//
-// Mutation checks (each must break the listed test):
-//   - make fail_op_on_unknown_command() ignore op_showing_busy_ -> "with no op in
-//     flight is inert" fails (it fires a toast and arms op_aborted_, which then
-//     eats the next op's success)
-//   - drop the op_aborted_ check in op_succeeded() -> "survives the macro's late
-//     ok" fails (state lands on 2/done)
-//   - drop the command name from the toast -> "fails the running op" fails
-//   - remove the op_aborted_.reset() in op_started() -> "a later operation is
-//     not eaten by a stale abort" fails
-// ============================================================================
+// BoxTurtle (test_afc_console_corpus.cpp): PURGE_FILAMENT calls a missing
+// STATUS_PURGING macro. Klipper reports // Unknown command via respond_info,
+// then Moonraker still replies ok. Check the warning, abort and later callbacks.
 
 TEST_CASE_METHOD(LVGLUITestFixture, "unknown-command response fails the running filament op",
                  "[ui_integration][filament][unknown_command]") {
@@ -378,10 +313,7 @@ TEST_CASE_METHOD(LVGLUITestFixture, "unknown-command response fails the running 
     helix::ui::set_test_notification_error_hook([&](const std::string& m) { toast = m; });
 
     {
-        // The test API is disconnected, so execute_gcode's error callback fires
-        // synchronously and queues its own op_failed. Freezing the queue parks
-        // that callback, leaving the unknown-command path as the only thing that
-        // can clear the spinner.
+        // Park the disconnected API's error to isolate the unknown-command path.
         auto freeze = helix::ui::UpdateQueue::instance().scoped_freeze("unknown-command-test");
 
         TA::execute_extrude(*h.panel);
@@ -481,11 +413,7 @@ TEST_CASE_METHOD(LVGLUITestFixture, "unknown-command response with no op in flig
     CHECK_FALSE(TA::operation_active(*h.panel));
 
     // The next real operation must still be able to succeed.
-    TA::execute_load(*h.panel);
-    REQUIRE(TA::op_load_state(*h.panel) == 1);
-    h.publish_action(AmsAction::LOADING, 10);
-    h.publish_action(AmsAction::IDLE, 600);
-    CHECK(TA::op_load_state(*h.panel) == 2); // done/checkmark
+    h.check_next_load_succeeds();
 }
 
 TEST_CASE_METHOD(LVGLUITestFixture, "a later operation is not eaten by a stale abort",
@@ -503,10 +431,5 @@ TEST_CASE_METHOD(LVGLUITestFixture, "a later operation is not eaten by a stale a
 
     // No `ok` for that first Load ever arrives. Start a fresh one and let it
     // complete normally.
-    TA::execute_load(*h.panel);
-    REQUIRE(TA::op_load_state(*h.panel) == 1);
-    h.publish_action(AmsAction::LOADING, 10);
-    h.publish_action(AmsAction::IDLE, 600);
-
-    CHECK(TA::op_load_state(*h.panel) == 2); // done/checkmark
+    h.check_next_load_succeeds();
 }

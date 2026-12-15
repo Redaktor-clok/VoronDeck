@@ -7,8 +7,8 @@
 #include "ui_nav_manager.h"
 
 #include "app_globals.h"
-#include "display/lv_display_private.h" // flush_cb access
 #include "connection_state.h"
+#include "display/lv_display_private.h" // flush_cb access
 #include "display_awake_hold.h"
 #include "display_manager.h"
 #include "display_settings_manager.h"
@@ -339,10 +339,10 @@ void DisplaySleepController::tick() {
     // still gives a transient disconnect the full configured idle timeout.
     auto& printer = get_printer_state();
     auto& network = printer.network_state();
-    const bool live =
-        lv_subject_get_int(network.get_printer_connection_state_subject()) ==
-            static_cast<int>(ConnectionState::CONNECTED) &&
-        lv_subject_get_int(network.get_klippy_state_subject()) == static_cast<int>(KlippyState::READY);
+    const bool live = lv_subject_get_int(network.get_printer_connection_state_subject()) ==
+                          static_cast<int>(ConnectionState::CONNECTED) &&
+                      lv_subject_get_int(network.get_klippy_state_subject()) ==
+                          static_cast<int>(KlippyState::READY);
     const bool inhibit_sleep_entry =
         live && (display_awake_hold().is_held() ||
                  (!DisplaySettingsManager::instance().get_sleep_while_printing() &&

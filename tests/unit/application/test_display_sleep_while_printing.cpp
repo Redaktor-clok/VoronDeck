@@ -121,74 +121,37 @@ class SleepWhilePrintingFixture : public LVGLTestFixture {
 
 } // namespace
 
-TEST_CASE_METHOD(SleepWhilePrintingFixture, "sleep is inhibited during the pre-print block",
+TEST_CASE_METHOD(SleepWhilePrintingFixture, "sleep follows job state and user preference",
                  "[application][display][sleep][sleep-while-printing][job-holds-machine]") {
-    drive_lifecycle("standby", helix::PrintStartPhase::HOMING);
-    REQUIRE(lifecycle() == PrintState::Preparing);
-
+    bool awake = false;
+    SECTION("pre-print homing holds even while print_stats reports standby") {
+        drive_lifecycle("standby", helix::PrintStartPhase::HOMING);
+        REQUIRE(lifecycle() == PrintState::Preparing);
+        awake = true;
+    }
+    SECTION("paused print holds") {
+        drive_lifecycle("paused");
+        REQUIRE(lifecycle() == PrintState::Paused);
+        awake = true;
+    }
+    SECTION("idle printer sleeps") {
+        drive_lifecycle("standby");
+        REQUIRE(lifecycle() == PrintState::Idle);
+    }
+    SECTION("sleep_while_printing lets an active print sleep") {
+        DisplaySettingsManager::instance().set_sleep_while_printing(true);
+        drive_lifecycle("printing");
+        REQUIRE(lifecycle() == PrintState::Printing);
+    }
     DisplayManager mgr;
     idle_past_sleep_timeout(mgr);
-
     mgr.check_display_sleep();
-
-    // Reverting the guard to `job_state == PRINTING || job_state == PAUSED`
-    // fails both of these: print_stats reads "standby" for the whole host-side
-    // pre-start block, so the old comparison sees an idle printer and the
-    // screen goes dark on top of the user watching it home.
-    CHECK_FALSE(mgr.is_display_sleeping());
-    // The inhibit also resets LVGL's idle clock, so sleep does not fire the
-    // instant the print ends.
-    CHECK(lv_display_get_inactive_time(nullptr) < 500);
-}
-
-TEST_CASE_METHOD(SleepWhilePrintingFixture, "sleep is inhibited while paused",
-                 "[application][display][sleep][sleep-while-printing][job-holds-machine]") {
-    drive_lifecycle("paused");
-    REQUIRE(lifecycle() == PrintState::Paused);
-
-    DisplayManager mgr;
-    idle_past_sleep_timeout(mgr);
-
-    mgr.check_display_sleep();
-    CHECK_FALSE(mgr.is_display_sleeping());
-}
-
-TEST_CASE_METHOD(SleepWhilePrintingFixture, "an idle printer still sleeps on timeout",
-                 "[application][display][sleep][sleep-while-printing][job-holds-machine]") {
-    // Negative control. Without it, a check_display_sleep() that never sleeps
-    // for any reason would satisfy the two tests above.
-    drive_lifecycle("standby");
-    REQUIRE(lifecycle() == PrintState::Idle);
-
-    DisplayManager mgr;
-    idle_past_sleep_timeout(mgr);
-
-    mgr.check_display_sleep();
-    CHECK(mgr.is_display_sleeping());
-
-    // Drop the software sleep overlay. It is parented to lv_layer_top(), which
-    // outlives the manager — and ~DisplayManager() short-circuits because this
-    // instance was never init()'d, so nothing else removes it.
-    DisplayManagerTestAccess::restore_display_output(mgr);
-}
-
-TEST_CASE_METHOD(SleepWhilePrintingFixture,
-                 "sleep_while_printing=true lets an active print sleep normally",
-                 "[application][display][sleep][sleep-while-printing][job-holds-machine]") {
-    // The setting is what gates the whole branch; job_holds_machine() must not
-    // start inhibiting sleep for users who never asked for it.
-    DisplaySettingsManager::instance().set_sleep_while_printing(true);
-
-    drive_lifecycle("printing");
-    REQUIRE(lifecycle() == PrintState::Printing);
-
-    DisplayManager mgr;
-    idle_past_sleep_timeout(mgr);
-
-    mgr.check_display_sleep();
-    CHECK(mgr.is_display_sleeping());
-
-    DisplayManagerTestAccess::restore_display_output(mgr);
+    CHECK(mgr.is_display_sleeping() == !awake);
+    if (awake) {
+        CHECK(lv_display_get_inactive_time(nullptr) < 500);
+    } else {
+        DisplayManagerTestAccess::restore_display_output(mgr);
+    }
 }
 
 TEST_CASE_METHOD(SleepWhilePrintingFixture, "a display awake hold keeps an idle printer awake",

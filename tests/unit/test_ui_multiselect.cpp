@@ -18,10 +18,7 @@
 
 using namespace helix::ui;
 
-// ============================================================================
 // Fixture with theme initialized (eliminates theme token warnings)
-// ============================================================================
-
 class MultiSelectTestFixture : public LVGLTestFixture {
     static bool s_theme_initialized;
 
@@ -48,9 +45,12 @@ class MultiSelectTestFixture : public LVGLTestFixture {
 
 bool MultiSelectTestFixture::s_theme_initialized = false;
 
-// ============================================================================
 // Basic Lifecycle Tests
-// ============================================================================
+struct AttachedMultiselect : MultiSelectTestFixture {
+    lv_obj_t* container = lv_obj_create(test_screen());
+    UiMultiselect ms;
+    AttachedMultiselect() { ms.attach(container); }
+};
 
 TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: default state", "[multiselect]") {
     UiMultiselect ms;
@@ -60,24 +60,17 @@ TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: default state", "[multi
     REQUIRE(ms.get_selected_keys().empty());
 }
 
-TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: attach and detach", "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-
-    ms.attach(container);
+TEST_CASE_METHOD(AttachedMultiselect, "UiMultiselect: attach and detach", "[multiselect]") {
     REQUIRE(ms.is_attached());
 
     ms.detach();
     REQUIRE_FALSE(ms.is_attached());
 }
 
-TEST_CASE_METHOD(MultiSelectTestFixture,
+TEST_CASE_METHOD(AttachedMultiselect,
                  "UiMultiselect: a container deleted first leaves it detached, its rows dropped",
                  "[multiselect]") {
     // A modal's tree can die before the modal instance that owns the multiselect.
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
     ms.set_items({{"a", "Alpha"}, {"b", "Beta"}});
     REQUIRE(ms.is_attached());
 
@@ -90,15 +83,8 @@ TEST_CASE_METHOD(MultiSelectTestFixture,
     CHECK(ms.item_count() == 0);
 }
 
-// ============================================================================
 // Item Management
-// ============================================================================
-
-TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: set items", "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
-
+TEST_CASE_METHOD(AttachedMultiselect, "UiMultiselect: set items", "[multiselect]") {
     ms.set_items({{"a", "Alpha"}, {"b", "Beta"}, {"c", "Charlie"}});
     REQUIRE(ms.item_count() == 3);
     REQUIRE(ms.get_selected_count() == 0);
@@ -112,12 +98,8 @@ TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: set items", "[multisele
     REQUIRE(items[2].key == "c");
 }
 
-TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: set items replaces previous",
+TEST_CASE_METHOD(AttachedMultiselect, "UiMultiselect: set items replaces previous",
                  "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
-
     ms.set_items({{"a", "Alpha"}, {"b", "Beta"}});
     REQUIRE(ms.item_count() == 2);
 
@@ -126,33 +108,21 @@ TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: set items replaces prev
     REQUIRE(ms.get_items()[0].key == "x");
 }
 
-TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: empty items list", "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
-
+TEST_CASE_METHOD(AttachedMultiselect, "UiMultiselect: empty items list", "[multiselect]") {
     ms.set_items({});
     REQUIRE(ms.item_count() == 0);
     REQUIRE(ms.get_selected_keys().empty());
 }
 
-TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: key defaults to label", "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
-
+TEST_CASE_METHOD(AttachedMultiselect, "UiMultiselect: key defaults to label", "[multiselect]") {
     // Empty key should use label as key
     ms.set_items({{"", "Fallback Label"}});
     auto items = ms.get_items();
     REQUIRE(items[0].key == "Fallback Label");
 }
 
-TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: initial selection state",
+TEST_CASE_METHOD(AttachedMultiselect, "UiMultiselect: initial selection state",
                  "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
-
     ms.set_items({{"a", "Alpha", true}, {"b", "Beta", false}, {"c", "Charlie", true}});
     REQUIRE(ms.get_selected_count() == 2);
 
@@ -162,15 +132,8 @@ TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: initial selection state
     REQUIRE(keys[1] == "c");
 }
 
-// ============================================================================
 // Selection Operations
-// ============================================================================
-
-TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: set_selected", "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
-
+TEST_CASE_METHOD(AttachedMultiselect, "UiMultiselect: set_selected", "[multiselect]") {
     ms.set_items({{"a", "Alpha"}, {"b", "Beta"}, {"c", "Charlie"}});
 
     REQUIRE(ms.set_selected("b", true));
@@ -185,12 +148,8 @@ TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: set_selected", "[multis
     REQUIRE_FALSE(ms.set_selected("nonexistent", true));
 }
 
-TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: select_all and deselect_all",
+TEST_CASE_METHOD(AttachedMultiselect, "UiMultiselect: select_all and deselect_all",
                  "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
-
     ms.set_items({{"a", "Alpha"}, {"b", "Beta"}, {"c", "Charlie"}});
 
     ms.select_all();
@@ -200,16 +159,9 @@ TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: select_all and deselect
     REQUIRE(ms.get_selected_count() == 0);
 }
 
-// ============================================================================
 // Callback Tests
-// ============================================================================
-
-TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: callback fires on set_selected",
+TEST_CASE_METHOD(AttachedMultiselect, "UiMultiselect: callback fires on set_selected",
                  "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
-
     ms.set_items({{"a", "Alpha"}, {"b", "Beta"}});
 
     std::string last_key;
@@ -236,12 +188,8 @@ TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: callback fires on set_s
     REQUIRE(callback_count == 2);
 }
 
-TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: callback fires on select_all",
+TEST_CASE_METHOD(AttachedMultiselect, "UiMultiselect: callback fires on select_all",
                  "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
-
     ms.set_items({{"a", "Alpha"}, {"b", "Beta", true}}); // b already selected
 
     int callback_count = 0;
@@ -260,14 +208,8 @@ TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: set_items without attac
     REQUIRE(ms.item_count() == 0);
 }
 
-// ============================================================================
 // Move Semantics
-// ============================================================================
-
-TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: move constructor", "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
+TEST_CASE_METHOD(AttachedMultiselect, "UiMultiselect: move constructor", "[multiselect]") {
     ms.set_items({{"a", "Alpha", true}, {"b", "Beta"}});
 
     UiMultiselect ms2(std::move(ms));
@@ -277,12 +219,8 @@ TEST_CASE_METHOD(MultiSelectTestFixture, "UiMultiselect: move constructor", "[mu
     REQUIRE_FALSE(ms.is_attached()); // NOLINT - testing moved-from state
 }
 
-TEST_CASE_METHOD(MultiSelectTestFixture,
+TEST_CASE_METHOD(AttachedMultiselect,
                  "UiMultiselect: rows and checkboxes are addressable by name", "[multiselect]") {
-    UiMultiselect ms;
-    lv_obj_t* container = lv_obj_create(test_screen());
-    ms.attach(container);
-
     ms.set_items({{"lane_a", "Lane A"}, {"lane_b", "Lane B"}});
 
     // The row carries the key in its name so remote control and tests can

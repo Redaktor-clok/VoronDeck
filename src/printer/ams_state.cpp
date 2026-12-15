@@ -1350,69 +1350,28 @@ void AmsState::warn_if_slots_exceed_subjects(int total_slots) {
 }
 
 bool AmsState::clear_unused_slot_subjects(int total_slots) {
-    // Clear remaining slot subjects, only firing when values actually change
-    bool any_slot_changed = false;
+    bool changed = false;
     for (int i = total_slots; i < kMaxSlots; ++i) {
-        int default_color = static_cast<int>(kAmsDefaultSlotColor);
-        if (lv_subject_get_int(&slot_colors_[i]) != default_color) {
-            lv_subject_set_int(&slot_colors_[i], default_color);
-            any_slot_changed = true;
-        }
-        if (lv_subject_get_int(&slot_paints_[i]) != 0) {
-            lv_subject_set_int(&slot_paints_[i], 0);
-            any_slot_changed = true;
-        }
-        int default_status = static_cast<int>(SlotStatus::UNKNOWN);
-        if (lv_subject_get_int(&slot_statuses_[i]) != default_status) {
-            lv_subject_set_int(&slot_statuses_[i], default_status);
-            any_slot_changed = true;
-        }
-        int default_lane_state = static_cast<int>(helix::ui::LaneState::Empty);
-        if (lv_subject_get_int(&slot_lane_states_[i]) != default_lane_state) {
-            lv_subject_set_int(&slot_lane_states_[i], default_lane_state);
-            any_slot_changed = true;
-        }
-        if (lv_subject_get_int(&slot_has_error_[i]) != 0) {
-            lv_subject_set_int(&slot_has_error_[i], 0);
-            any_slot_changed = true;
-        }
-        int default_severity = static_cast<int>(SlotError::Severity::INFO);
-        if (lv_subject_get_int(&slot_error_severity_[i]) != default_severity) {
-            lv_subject_set_int(&slot_error_severity_[i], default_severity);
-            any_slot_changed = true;
-        }
-        // Clear remaining filament for unused slots
-        if (strcmp(lv_subject_get_string(&slot_remaining_[i]), "") != 0) {
-            lv_subject_copy_string(&slot_remaining_[i], "");
-        }
-        const int idle = static_cast<int>(helix::printer::ZoneDryingState::Idle);
-        if (lv_subject_get_int(&slot_drying_[i]) != idle) {
-            lv_subject_set_int(&slot_drying_[i], idle);
-        }
-        // Clear material for unused slots — bump so the label clears (#1065)
-        if (strcmp(lv_subject_get_string(&slot_materials_[i]), "") != 0) {
-            lv_subject_copy_string(&slot_materials_[i], "");
-            any_slot_changed = true;
-        }
-        if (strcmp(lv_subject_get_string(&slot_names_[i]), "") != 0) {
-            lv_subject_copy_string(&slot_names_[i], "");
-            any_slot_changed = true;
-        }
-        // Reset per-slot LIVE state subjects for unused slots
-        if (lv_subject_get_int(&slot_segments_[i]) != static_cast<int>(PathSegment::NONE)) {
-            lv_subject_set_int(&slot_segments_[i], static_cast<int>(PathSegment::NONE));
-            any_slot_changed = true;
-        }
-        if (lv_subject_get_int(&slot_toolhead_present_[i]) != 0) {
-            lv_subject_set_int(&slot_toolhead_present_[i], 0);
-            any_slot_changed = true;
-        }
-        if (lv_subject_get_int(&slot_active_loaded_[i]) != 0) {
-            lv_subject_set_int(&slot_active_loaded_[i], 0);
-            any_slot_changed = true;
-        }
+        changed |= set_int_if_changed(&slot_colors_[i], static_cast<int>(kAmsDefaultSlotColor));
+        changed |= set_int_if_changed(&slot_paints_[i], 0);
+        changed |= set_int_if_changed(&slot_statuses_[i], static_cast<int>(SlotStatus::UNKNOWN));
+        changed |= set_int_if_changed(&slot_lane_states_[i],
+                                      static_cast<int>(helix::ui::LaneState::Empty));
+        changed |= set_int_if_changed(&slot_has_error_[i], 0);
+        changed |= set_int_if_changed(&slot_error_severity_[i],
+                                      static_cast<int>(SlotError::Severity::INFO));
+
+        // Remaining length and drying have direct observers and do not bump slots_version.
+        helix::ui::copy_string_if_changed(&slot_remaining_[i], "");
+        set_int_if_changed(&slot_drying_[i],
+                           static_cast<int>(helix::printer::ZoneDryingState::Idle));
+        changed |= helix::ui::copy_string_if_changed(&slot_materials_[i], "");
+        changed |= helix::ui::copy_string_if_changed(&slot_names_[i], "");
+        changed |= set_int_if_changed(&slot_segments_[i], static_cast<int>(PathSegment::NONE));
+        changed |= set_int_if_changed(&slot_toolhead_present_[i], 0);
+        changed |= set_int_if_changed(&slot_active_loaded_[i], 0);
     }
-    return any_slot_changed;
+    return changed;
 }
 
 bool AmsState::write_slot_name(lv_subject_t* subject, size_t buf_size, const SlotInfo& slot) {
@@ -1464,100 +1423,36 @@ bool AmsState::write_slot_subjects(AmsBackend& backend, int slot_index, const Sl
         return false;
     }
     bool changed = false;
+    changed |= set_int_if_changed(&slot_colors_[slot_index], static_cast<int>(slot.color_rgb));
+    changed |= set_int_if_changed(&slot_statuses_[slot_index], static_cast<int>(slot.status));
+    changed |= set_int_if_changed(&slot_lane_states_[slot_index],
+                                  static_cast<int>(helix::ui::classify_lane(slot)));
 
-    int new_color = static_cast<int>(slot.color_rgb);
-    if (lv_subject_get_int(&slot_colors_[slot_index]) != new_color) {
-        lv_subject_set_int(&slot_colors_[slot_index], new_color);
-        changed = true;
-    }
-    int new_status = static_cast<int>(slot.status);
-    if (lv_subject_get_int(&slot_statuses_[slot_index]) != new_status) {
-        lv_subject_set_int(&slot_statuses_[slot_index], new_status);
-        changed = true;
-    }
+    bool has_error = false;
+    int severity = static_cast<int>(SlotError::Severity::INFO);
+    slot_error_state(slot, has_error, severity);
+    changed |= set_int_if_changed(&slot_has_error_[slot_index], has_error ? 1 : 0);
+    changed |= set_int_if_changed(&slot_error_severity_[slot_index], severity);
+    changed |= set_int_if_changed(&slot_fills_[slot_index], slot.display_fill_pct());
+    changed |= set_int_if_changed(&slot_paints_[slot_index], slot.paint_key());
 
-    // Lane presentation classification (Present, Ghosted, Empty): the input
-    // every lane rendering surface binds to.
-    int new_lane_state = static_cast<int>(helix::ui::classify_lane(slot));
-    if (lv_subject_get_int(&slot_lane_states_[slot_index]) != new_lane_state) {
-        lv_subject_set_int(&slot_lane_states_[slot_index], new_lane_state);
-        changed = true;
-    }
+    // Only the directly bound widgets need these two changes.
+    helix::ui::copy_string_if_changed(&slot_remaining_[slot_index],
+                                      slot.remaining_length_display().c_str());
+    set_int_if_changed(&slot_drying_[slot_index], static_cast<int>(slot.drying_state));
 
-    // Error flag and severity for the lane's status line.
-    bool new_has_error = false;
-    int new_severity = static_cast<int>(SlotError::Severity::INFO);
-    slot_error_state(slot, new_has_error, new_severity);
-    if (lv_subject_get_int(&slot_has_error_[slot_index]) != (new_has_error ? 1 : 0)) {
-        lv_subject_set_int(&slot_has_error_[slot_index], new_has_error ? 1 : 0);
-        changed = true;
-    }
-    if (lv_subject_get_int(&slot_error_severity_[slot_index]) != new_severity) {
-        lv_subject_set_int(&slot_error_severity_[slot_index], new_severity);
-        changed = true;
-    }
+    // Container-level consumers re-read material and spool name via slots_version (#1065).
+    changed |=
+        helix::ui::copy_string_if_changed(&slot_materials_[slot_index], slot.material.c_str());
+    changed |= write_slot_name(&slot_names_[slot_index], sizeof(slot_names_buf_[slot_index]), slot);
 
-    // Fill percent in the canonical display_fill_pct() encoding. The ams_slot
-    // widget observes this, so spool fill renders from state on every panel.
-    int new_fill = slot.display_fill_pct();
-    if (lv_subject_get_int(&slot_fills_[slot_index]) != new_fill) {
-        lv_subject_set_int(&slot_fills_[slot_index], new_fill);
-        changed = true;
-    }
-
-    // Multi-colour list and finish: a swatch beside the colour repaints on it.
-    const int new_paint = slot.paint_key();
-    if (lv_subject_get_int(&slot_paints_[slot_index]) != new_paint) {
-        lv_subject_set_int(&slot_paints_[slot_index], new_paint);
-        changed = true;
-    }
-
-    // Measured remaining length, "" when the backend publishes none. The slot
-    // shows it under its material; weight has its own surfaces.
-    std::string remaining = slot.remaining_length_display();
-    if (strcmp(lv_subject_get_string(&slot_remaining_[slot_index]), remaining.c_str()) != 0) {
-        lv_subject_copy_string(&slot_remaining_[slot_index], remaining.c_str());
-    }
-
-    // The lane's part in a drying cycle, for the drying badge on its slot.
-    const int new_drying = static_cast<int>(slot.drying_state);
-    if (lv_subject_get_int(&slot_drying_[slot_index]) != new_drying) {
-        lv_subject_set_int(&slot_drying_[slot_index], new_drying);
-    }
-
-    // Material type. The ams_slot widget binds this subject directly (its
-    // material observer repaints the label), but container-level consumers
-    // re-read material through refresh_slots() keyed on slots_version, so a
-    // material delta still bumps the version (#1065).
-    if (strcmp(lv_subject_get_string(&slot_materials_[slot_index]), slot.material.c_str()) != 0) {
-        lv_subject_copy_string(&slot_materials_[slot_index], slot.material.c_str());
-        changed = true;
-    }
-    // The name the card shows above the material. A different spool of the
-    // same material changes only this.
-    if (write_slot_name(&slot_names_[slot_index], sizeof(slot_names_buf_[slot_index]), slot)) {
-        changed = true;
-    }
-
-    // Per-slot LIVE state: path segment, toolhead-present, active-loaded. Read
-    // from the backend accessors so the panel observes real-time sensor changes
-    // (path redraw and active-lane highlight).
-    int new_segment = static_cast<int>(backend.get_slot_filament_segment(slot_index));
-    if (lv_subject_get_int(&slot_segments_[slot_index]) != new_segment) {
-        lv_subject_set_int(&slot_segments_[slot_index], new_segment);
-        changed = true;
-    }
-    int new_toolhead = backend.slot_has_filament_at_toolhead(slot_index) ? 1 : 0;
-    if (lv_subject_get_int(&slot_toolhead_present_[slot_index]) != new_toolhead) {
-        lv_subject_set_int(&slot_toolhead_present_[slot_index], new_toolhead);
-        changed = true;
-    }
-    int new_active = backend.slot_is_actively_loaded(slot_index) ? 1 : 0;
-    if (lv_subject_get_int(&slot_active_loaded_[slot_index]) != new_active) {
-        lv_subject_set_int(&slot_active_loaded_[slot_index], new_active);
-        changed = true;
-    }
-
+    // Every accessor must run even after a previous subject changed.
+    changed |= set_int_if_changed(&slot_segments_[slot_index],
+                                  static_cast<int>(backend.get_slot_filament_segment(slot_index)));
+    changed |= set_int_if_changed(&slot_toolhead_present_[slot_index],
+                                  backend.slot_has_filament_at_toolhead(slot_index) ? 1 : 0);
+    changed |= set_int_if_changed(&slot_active_loaded_[slot_index],
+                                  backend.slot_is_actively_loaded(slot_index) ? 1 : 0);
     return changed;
 }
 
