@@ -2,16 +2,16 @@
   "schema": 1,
   "project": "VoronDeck",
   "channel": "stable",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "packages": [
     {
       "architecture": "aarch64",
       "libc": "glibc",
-      "path": "packages/VoronDeck-1.1.4-aarch64-glibc.tar.gz",
-      "sha256": "2ee2e95979b3c51422ac9a66da82c7c3623e3f3ff9fd49e9abab6cd4ee12bec1",
-      "size": 56204160,
-      "source_commit": "4caea6aaea8546f4cd697f6f38008ff5422a7d1d",
-      "binary_sha256": "77b9396afaf73de6ac9936d6dc7d66be8f45f781028f6918cb1413c6c6d41a06"
+      "path": "packages/VoronDeck-1.1.5-aarch64-glibc.tar.gz",
+      "sha256": "50ad96a50b5d2ddde9c1f8aad0984955492a50a971d131a105ed38ea2324012d",
+      "size": 56203181,
+      "source_commit": "833c1df279d08f43c4cf513b24dcae8d6b495ebb",
+      "binary_sha256": "fbe7af602e862f490f0dbe8a9a2014f92ee866b54f9b75307c0690f279afe7fc"
     }
   ]
 }
