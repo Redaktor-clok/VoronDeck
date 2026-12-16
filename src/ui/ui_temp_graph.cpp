@@ -556,22 +556,21 @@ static bool gradient_ensure_cache_buf(ui_temp_graph_t* graph, const temp_graph_g
 
     if (!graph->gradient_cache_buf || graph->gradient_cache_w != g.cw ||
         graph->gradient_cache_h != g.ch) {
-        // The draw callback blits the old buffer; drain before replacing it.
-        helix::safe_draw_buf_destroy(graph->gradient_cache_buf, "tg_grad");
-        graph->gradient_cache_buf = lv_draw_buf_create(g.cw, g.ch, LV_COLOR_FORMAT_ARGB8888, 0);
-        if (graph->gradient_cache_buf) {
-            // Bind the draw-buf directly. lv_canvas_set_buffer() would treat its
-            // pointer arg as raw pixel data; passing a lv_draw_buf_t* there makes
-            // the canvas rasterize ~cw*ch*4 bytes onto the 40-byte struct address
-            // (heap overrun). set_draw_buf assigns the buffer as-is.
-            lv_canvas_set_draw_buf(graph->gradient_canvas, graph->gradient_cache_buf);
-            graph->gradient_cache_w = g.cw;
-            graph->gradient_cache_h = g.ch;
-            graph->gradient_cache_dirty = true;
-            // Fresh buffer: its contents are undefined, so a signature match must
-            // not be allowed to skip the first render into it.
-            graph->gradient_cache_sig_valid = false;
+        // LVGL inspects the previous image source when rebinding the canvas.
+        auto* next = lv_draw_buf_create(g.cw, g.ch, LV_COLOR_FORMAT_ARGB8888, 0);
+        if (!next) {
+            lv_image_set_src(graph->gradient_canvas, nullptr);
+            helix::safe_draw_buf_destroy(graph->gradient_cache_buf, "tg_grad");
+            return false;
         }
+        lv_draw_buf_clear(next, nullptr);
+        lv_canvas_set_draw_buf(graph->gradient_canvas, next);
+        helix::safe_draw_buf_destroy(graph->gradient_cache_buf, "tg_grad");
+        graph->gradient_cache_buf = next;
+        graph->gradient_cache_w = g.cw;
+        graph->gradient_cache_h = g.ch;
+        graph->gradient_cache_dirty = true;
+        graph->gradient_cache_sig_valid = false;
     }
     return graph->gradient_cache_buf != nullptr;
 }

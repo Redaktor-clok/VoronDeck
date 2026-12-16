@@ -783,6 +783,11 @@ bool PrinterDiscovery::parse_build_volume(const nlohmann::json& settings) {
     read("stepper_y", "position_min", volume.y_min);
     read("stepper_y", "position_max", volume.y_max);
     read("stepper_z", "position_max", volume.z_max);
+    for (const char* name : {"stepper_x1", "stepper_y1"}) {
+        const auto it = settings.find(name);
+        if (it != settings.end() && it->is_object())
+            volume.has_awd_steppers = true;
+    }
 
     // The bed size a firmware's own config declares, where it declares one.
     // Travel above also covers overtravel to a purge or nozzle-clean

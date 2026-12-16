@@ -524,7 +524,10 @@ void GcodeErrorRouter::show_deferred(const ErrorEvent& e, PresentAs how,
             return; // nothing was shown; do not count it
         break;
     case PresentAs::TOAST:
-        ui_notification_error(lv_tr("Klipper Error"), short_form.c_str(), /*modal=*/false);
+        if (e.notice)
+            ui_notification_warning(short_form.c_str());
+        else
+            ui_notification_error(lv_tr("Klipper Error"), short_form.c_str(), /*modal=*/false);
         break;
     case PresentAs::NONE:
         return;
@@ -601,8 +604,9 @@ void GcodeErrorRouter::process_line(const std::string& line, bool firmware_repor
         ev->severity = ErrorSeverity::WARNING;
     }
 
-    spdlog::error("[GcodeError] sev={} src={} code={}: {}", static_cast<int>(ev->severity),
-                  static_cast<int>(ev->source), ev->code.empty() ? "-" : ev->code, ev->detail);
+    spdlog::log(ev->notice ? spdlog::level::info : spdlog::level::err,
+                "[GcodeError] sev={} src={} code={}: {}", static_cast<int>(ev->severity),
+                static_cast<int>(ev->source), ev->code.empty() ? "-" : ev->code, ev->detail);
 
     // Release an optimistic Pause/Resume spinner. Klipper aborts a rejected
     // RESUME by broadcasting `!!` and returning normally, so the gcode.script
@@ -610,7 +614,8 @@ void GcodeErrorRouter::process_line(const std::string& line, bool firmware_repor
     // would otherwise sit disabled on "Resuming..." for the full 150s backstop.
     // Deliberately BEFORE the RPC-dedup return below — that suppression is about
     // avoiding a duplicate *toast*, not about whether the command failed.
-    ui::PrintControlButtons::instance().notify_printer_error(ev->detail);
+    if (!ev->notice)
+        ui::PrintControlButtons::instance().notify_printer_error(ev->detail);
 
     // Cross-source dedup: when an RPC caller triggered the gcode that
     // emitted this error, the caller's error_cb already surfaced a

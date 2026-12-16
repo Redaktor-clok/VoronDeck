@@ -8,6 +8,8 @@
 
 #include "../lvgl_test_fixture.h"
 #include "../test_helpers/filament_accounting_cases.h"
+#include "../test_helpers/gcode_error_router_test_access.h"
+#include "../test_helpers/print_control_buttons_test_access.h"
 #include "../ui_test_utils.h"
 #include "action_prompt_manager.h"
 #include "ams_backend_happy_hare.h"
@@ -87,13 +89,7 @@ class AmsBackendHappyHareTestHelper : public AmsBackendHappyHare {
      */
     /// Feed a printer.mmu gate_spool_id array, as a v4 status update would.
     void feed_mmu_gate_spool_ids(const std::vector<int>& ids) {
-        nlohmann::json mmu;
-        mmu["gate_spool_id"] = ids;
-        nlohmann::json params;
-        params["mmu"] = mmu;
-        nlohmann::json notification;
-        notification["params"] = nlohmann::json::array({params, 0.0});
-        handle_status_update(notification);
+        feed_mmu_status({{"gate_spool_id", ids}});
     }
 
     /// Feed an arbitrary printer.mmu status object.
@@ -341,11 +337,7 @@ class AmsBackendHappyHareTestHelper : public AmsBackendHappyHare {
      * @param mmu_data JSON object representing printer.mmu data
      */
     void test_parse_mmu_state(const nlohmann::json& mmu_data) {
-        nlohmann::json notification;
-        nlohmann::json params;
-        params["mmu"] = mmu_data;
-        notification["params"] = nlohmann::json::array({params, 0.0});
-        handle_status_update(notification);
+        feed_mmu_status(mmu_data);
     }
 
     void set_running(bool state) {
@@ -372,26 +364,21 @@ class AmsBackendHappyHareTestHelper : public AmsBackendHappyHare {
         HappyHareTestAccess::selector_type(*this) = type;
     }
 
-    /**
-     * @brief Set config defaults for device actions testing
-     *
-     * Populates config_defaults_ with known values so tests can verify
-     * that get_device_actions() overlays them correctly.
-     */
     void set_config_defaults_for_test() {
-        HappyHareTestAccess::config_defaults(*this).gear_from_buffer_speed = 180.0f;
-        HappyHareTestAccess::config_defaults(*this).gear_from_spool_speed = 70.0f;
-        HappyHareTestAccess::config_defaults(*this).gear_unload_speed = 90.0f;
-        HappyHareTestAccess::config_defaults(*this).selector_move_speed = 200.0f;
-        HappyHareTestAccess::config_defaults(*this).extruder_load_speed = 45.0f;
-        HappyHareTestAccess::config_defaults(*this).extruder_unload_speed = 45.0f;
-        HappyHareTestAccess::config_defaults(*this).toolhead_sensor_to_nozzle = 62.0f;
-        HappyHareTestAccess::config_defaults(*this).toolhead_extruder_to_nozzle = 72.0f;
-        HappyHareTestAccess::config_defaults(*this).toolhead_entry_to_extruder = 0.0f;
-        HappyHareTestAccess::config_defaults(*this).toolhead_ooze_reduction = 2.0f;
-        HappyHareTestAccess::config_defaults(*this).sync_to_extruder = 0;
-        HappyHareTestAccess::config_defaults(*this).clog_detection = 0;
-        HappyHareTestAccess::config_defaults(*this).loaded = true;
+        auto& defaults = HappyHareTestAccess::config_defaults(*this);
+        defaults.gear_from_buffer_speed = 180.0f;
+        defaults.gear_from_spool_speed = 70.0f;
+        defaults.gear_unload_speed = 90.0f;
+        defaults.selector_move_speed = 200.0f;
+        defaults.extruder_load_speed = 45.0f;
+        defaults.extruder_unload_speed = 45.0f;
+        defaults.toolhead_sensor_to_nozzle = 62.0f;
+        defaults.toolhead_extruder_to_nozzle = 72.0f;
+        defaults.toolhead_entry_to_extruder = 0.0f;
+        defaults.toolhead_ooze_reduction = 2.0f;
+        defaults.sync_to_extruder = 0;
+        defaults.clog_detection = 0;
+        defaults.loaded = true;
     }
 
     void apply_selector_type_update() {
@@ -435,34 +422,11 @@ class AmsBackendHappyHareTestHelper : public AmsBackendHappyHare {
         return HappyHareTestAccess::apply_environment_sensor_status(*this, params);
     }
 
-    /**
-     * @brief Check if exact G-code was captured
-     * @param expected Exact G-code string to find
-     * @return true if found
-     */
     bool has_gcode(const std::string& expected) const {
         return std::find(captured_gcodes.begin(), captured_gcodes.end(), expected) !=
                captured_gcodes.end();
     }
 
-    /**
-     * @brief Check if any captured G-code starts with prefix
-     * @param prefix Prefix to search for
-     * @return true if any G-code starts with prefix
-     */
-    bool has_gcode_starting_with(const std::string& prefix) const {
-        for (const auto& gcode : captured_gcodes) {
-            if (gcode.rfind(prefix, 0) == 0)
-                return true;
-        }
-        return false;
-    }
-
-    /**
-     * @brief Check if any captured G-code contains substring
-     * @param substring String to search for
-     * @return true if any G-code contains substring
-     */
     bool has_gcode_containing(const std::string& substring) const {
         for (const auto& gcode : captured_gcodes) {
             if (gcode.find(substring) != std::string::npos)
@@ -1211,7 +1175,7 @@ TEST_CASE("Happy Hare preload_lane sends MMU_PRELOAD for the gate", "[ams][happy
     CHECK(helper.captured_gcodes.empty());
 }
 
-TEST_CASE("Happy Hare preload_lane is refused while printing", "[ams][happy_hare][preload]") {
+TEST_CASE("Happy Hare protects the active gate while printing", "[ams][happy_hare][preload][eject]") {
     // Happy Hare's MMU_PRELOAD opens with check_if_printing().
     PrintLifecycleFixture fx;
     helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(fx.api.get(),
@@ -1222,7 +1186,12 @@ TEST_CASE("Happy Hare preload_lane is refused while printing", "[ams][happy_hare
     helix::test::set_wire_state(fx.state, helix::PrintJobState::PRINTING);
 
     CHECK(helper.preload_lane(1).result == AmsResult::WRONG_STATE);
+    helper.set_current_slot(1);
+    helper.set_filament_loaded(true);
+    CHECK(helper.eject_lane(1).result == AmsResult::WRONG_STATE);
     CHECK(helper.captured_gcodes.empty());
+    REQUIRE(helper.eject_lane(2).success());
+    CHECK(helper.captured_gcodes == std::vector<std::string>{"MMU_EJECT GATE=2"});
 }
 
 TEST_CASE("Happy Hare advertises lane eject, gate select and gate check; Reset reads Home",
@@ -3968,8 +3937,8 @@ TEST_CASE("Happy Hare classify_error: which lines it claims, what it says, how t
     }
 }
 
-TEST_CASE("Happy Hare notices during a print leave recovery to the fault line",
-          "[ams][happy_hare][error-center]") {
+TEST_CASE_METHOD(LVGLUITestFixture, "Happy Hare notices leave recovery to the fault line",
+                 "[ams][happy_hare][error-center]") {
     helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> hh;
     hh->initialize_test_gates(4);
     struct Notice {
@@ -3991,18 +3960,39 @@ TEST_CASE("Happy Hare notices during a print leave recovery to the fault line",
     for (const auto& notice : notices) {
         for (const bool paused : {false, true}) {
             CAPTURE(notice.line, paused);
-            helix::ClassifyContext ctx;
-            ctx.is_printing = true;
-            ctx.is_paused = paused;
-            const auto event = hh->classify_error(notice.line, ctx);
+            const auto event = hh->classify_error(notice.line, {paused, true});
             REQUIRE(event.has_value());
             CHECK(event->source == helix::ErrorSource::HAPPY_HARE);
             CHECK(event->severity == notice.severity);
+            CHECK(event->notice == (notice.severity == helix::ErrorSeverity::WARNING));
             CHECK(event->detail == notice.detail);
             CHECK_FALSE(event->sticky);
             CHECK(event->recovery_actions.empty());
         }
     }
+
+    using Buttons = helix::ui::PrintControlButtonsTestAccess;
+    using helix::ui::PendingAction;
+    helix::ui::RecoveryModalPresenter presenter(nullptr);
+    helix::GcodeErrorRouter router(nullptr, nullptr, presenter);
+    std::vector<ToastSeverity> seen;
+    helix::ui::set_test_notification_event_hook(
+        [&seen](const helix::ui::NotificationEvent& e) {
+            if (e.message.find("Automatically heating extruder") != std::string::npos)
+                seen.push_back(e.severity);
+        });
+    for (auto action : {PendingAction::Resuming, PendingAction::Pausing}) {
+        Buttons::set_pending(action);
+        GcodeErrorRouterTestAccess::process_line(router, notices[0].line);
+        GcodeErrorRouterTestAccess::process_line(router, notices[1].line);
+        CHECK(Buttons::pending() == action);
+        GcodeErrorRouterTestAccess::process_line(router, notices[2].line);
+        CHECK(Buttons::pending() == PendingAction::None);
+    }
+    process_lvgl(300);
+    helix::ui::UpdateQueue::instance().drain();
+    helix::ui::set_test_notification_event_hook(nullptr);
+    CHECK(seen == std::vector<ToastSeverity>{ToastSeverity::WARNING});
 }
 
 TEST_CASE("Happy Hare classify_error: a runout pause is a CRITICAL fault resumed first",

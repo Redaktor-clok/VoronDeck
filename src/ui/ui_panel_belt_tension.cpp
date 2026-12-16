@@ -1048,9 +1048,7 @@ void BeltTensionPanel::start_settle() {
         return;
     }
 
-    // The laps run at the probe point's height, so the probe point is re-read
-    // rather than trusted from a query that may not have answered yet. The
-    // stall guard stays off: the script's own timeout covers the laps.
+    // Re-read the probe height before moving. The script's timeout covers the laps.
     auto go = [this, generation]() {
         if (!run_active_ || !settling_ || generation != settle_generation_) {
             return;
@@ -1073,8 +1071,7 @@ void BeltTensionPanel::start_settle() {
     helix::calibration::query_resonance_tester_config(
         *client_, lifetime_.bg_cb("BeltTension::settle_resonance_cfg",
                                   [this, go](helix::calibration::ResonanceTesterConfig cfg) {
-                                      // A failed query answers with defaults; keep
-                                      // what the printer said before.
+                                      // Never replace a measured point with fallback defaults.
                                       if (cfg.from_printer) {
                                           set_sweep_config(cfg);
                                       }
@@ -1109,6 +1106,9 @@ helix::calibration::BeltSettleInputs BeltTensionPanel::settle_inputs() const {
     in.y_min = machine.y_min;
     in.y_max = machine.y_max;
     in.has_xy_limits = machine.has_x && machine.has_y;
+    const auto& v = ps.get_discovery().build_volume();
+    in.awd = v.has_awd_steppers;
+    in.plate = {v.plate_x_min, v.plate_x_max, v.plate_y_min, v.plate_y_max};
     in.probe_point = sweep_cfg_.probe_point;
     // machine = gcode + homing_origin
     in.origin_x = machine.x_min - gcode.x_min;

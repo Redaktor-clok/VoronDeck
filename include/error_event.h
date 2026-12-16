@@ -75,6 +75,7 @@ struct ErrorEvent {
     /// (rpc_error_correlation::report_unless_explained). Each refusal answers a fresh
     /// command, so it shows again even if the user dismissed an identical one.
     bool command_refusal = false;
+    bool notice = false; ///< Known advisory sent via !! without rejecting a command.
 };
 
 /// Inputs the classifier needs beyond the raw line. Kept as a plain struct

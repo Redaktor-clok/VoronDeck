@@ -1497,6 +1497,7 @@ AmsBackendHappyHare::classify_error(const std::string& raw_line,
         helix::ErrorEvent event;
         event.source = helix::ErrorSource::HAPPY_HARE;
         event.severity = header ? helix::ErrorSeverity::INFO : helix::ErrorSeverity::WARNING;
+        event.notice = !header;
         event.raw_detail = bare;
         event.detail = header ? bare : std::string(tio::trim(bare.substr(bare.find(':') + 1)));
         return event;
@@ -2616,19 +2617,17 @@ AmsError AmsBackendHappyHare::eject_lane(int slot_index) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
 
-        AmsError precondition = check_preconditions();
-        if (!precondition) {
-            return precondition;
-        }
-
-        AmsError slot_err = validate_slot_index_locked(slot_index);
-        if (!slot_err) {
-            return slot_err;
+        if (auto err = check_preconditions(); !err)
+            return err;
+        if (auto err = validate_slot_index_locked(slot_index); !err)
+            return err;
+        // A tool change can seat this gate after the menu offered a cold eject.
+        if (system_info_.filament_loaded && system_info_.current_slot == slot_index) {
+            return AmsError(AmsResult::WRONG_STATE, "Eject would unload the active gate",
+                            lv_tr("Unload from toolhead first"));
         }
     }
 
-    // MMU_EJECT fully ejects filament from the gate so the spool can be removed.
-    // If filament is loaded it acts like MMU_UNLOAD first, then ejects from gate.
     spdlog::info("[AMS HappyHare] Ejecting gate {}", slot_index);
     return execute_gcode("MMU_EJECT GATE=" + std::to_string(slot_index));
 }

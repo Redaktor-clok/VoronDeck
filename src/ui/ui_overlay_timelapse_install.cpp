@@ -14,6 +14,7 @@
 #include "app_globals.h"
 #include "i_moonraker_api.h"
 #include "i_moonraker_client.h"
+#include "klipper_config_includes.h"
 #include "lvgl.h"
 #include "moonraker_config_manager.h"
 #include "moonraker_types.h"
@@ -353,19 +354,6 @@ void TimelapseInstallOverlay::download_and_modify_config() {
             api_->transfers().download_file(
                 "config", "helixscreen.conf",
                 [this, tok, moonraker_content](const std::string& helix_content) {
-                    // Check if helixscreen.conf already has [timelapse] (pure
-                    // function on local strings — safe on bg thread)
-                    if (helix::MoonrakerConfigManager::has_section(helix_content, "timelapse")) {
-                        spdlog::info("[{}] helixscreen.conf already has [timelapse] section",
-                                     get_name());
-                        tok.defer("TimelapseInstallOverlay::already_present", [this]() {
-                            if (!wizard_active_)
-                                return;
-                            set_status(lv_tr("Configuration already present."));
-                            step_restart_moonraker();
-                        });
-                        return;
-                    }
                     tok.defer(
                         "TimelapseInstallOverlay::write_helix_with_moonraker",
                         [this, helix = helix_content, moonraker = moonraker_content]() mutable {
@@ -447,70 +435,63 @@ void TimelapseInstallOverlay::download_and_modify_config() {
 
 void TimelapseInstallOverlay::write_timelapse_config(const std::string& helix_content,
                                                      const std::string& moonraker_content) {
-    // Add [timelapse] and [update_manager timelapse] sections to helixscreen.conf
-    std::string new_helix = helix::MoonrakerConfigManager::add_section(
-        helix_content, "timelapse", {}, "Timelapse - added by HelixScreen");
-    new_helix = helix::MoonrakerConfigManager::add_section(
-        new_helix, "update_manager timelapse",
-        {{"type", "git_repo"},
-         {"primary_branch", "main"},
-         {"path", "~/moonraker-timelapse"},
-         {"origin", "https://github.com/mainsail-crew/moonraker-timelapse.git"},
-         {"managed_services", "klipper moonraker"}});
-
     auto tok = lifetime_.token();
-
-    // Upload helixscreen.conf
-    api_->transfers().upload_file(
-        "config", "helixscreen.conf", new_helix,
-        [this, tok, moonraker_content]() {
-            if (tok.expired() || !wizard_active_)
+    const auto new_helix = append_timelapse_config(helix_content);
+    const bool present = new_helix == helix_content;
+    auto done = [this, tok]() {
+        tok.defer([this]() {
+            if (!wizard_active_)
                 return;
-            spdlog::info("[{}] helixscreen.conf updated with timelapse config", get_name());
+            set_status(lv_tr("Configuration added successfully."));
+            step_restart_moonraker();
+        });
+    };
 
-            // Ensure [include helixscreen.conf] is in moonraker.conf
-            if (helix::MoonrakerConfigManager::has_include_line(moonraker_content)) {
-                spdlog::info("[{}] moonraker.conf already has include line", get_name());
+    // A previous attempt can leave the wizard's section on disk without the include.
+    // Leave independently managed configurations alone.
+    bool included = helix::MoonrakerConfigManager::has_include_line(moonraker_content);
+    for (const auto& pattern : helix::system::extract_includes(moonraker_content)) {
+        if (helix::system::config_glob_match(pattern, "helixscreen.conf")) {
+            included = true;
+            break;
+        }
+    }
+    constexpr auto marker = "# Timelapse - added by HelixScreen\n[timelapse]";
+    if (present && (included || helix_content.find(marker) == std::string::npos)) {
+        set_status(lv_tr("Configuration already present."));
+        step_restart_moonraker();
+        return;
+    }
+
+    auto ensure_include = [this, tok, moonraker_content, included, done]() {
+        if (tok.expired() || !wizard_active_)
+            return;
+        if (included) {
+            done();
+            return;
+        }
+        api_->transfers().upload_file(
+            "config", "moonraker.conf",
+            helix::MoonrakerConfigManager::add_include_line(moonraker_content), done,
+            [this, tok](const MoonrakerError& err) {
+                if (tok.expired() || !wizard_active_)
+                    return;
+                spdlog::error("[{}] Failed to upload moonraker.conf: {}", get_name(), err.message);
                 tok.defer([this]() {
                     if (!wizard_active_)
                         return;
-                    set_status(lv_tr("Configuration added successfully."));
-                    step_restart_moonraker();
+                    set_status(
+                        lv_tr("Failed to update moonraker.conf.\nCheck printer connection."));
+                    show_action_button(lv_tr("Retry"), [this]() { download_and_modify_config(); });
                 });
-                return;
-            }
-
-            // Add include line and upload moonraker.conf
-            std::string updated_moonraker =
-                helix::MoonrakerConfigManager::add_include_line(moonraker_content);
-            api_->transfers().upload_file(
-                "config", "moonraker.conf", updated_moonraker,
-                [this, tok]() {
-                    if (tok.expired() || !wizard_active_)
-                        return;
-                    spdlog::info("[{}] moonraker.conf updated with include line", get_name());
-                    tok.defer([this]() {
-                        if (!wizard_active_)
-                            return;
-                        set_status(lv_tr("Configuration added successfully."));
-                        step_restart_moonraker();
-                    });
-                },
-                [this, tok](const MoonrakerError& err) {
-                    if (tok.expired() || !wizard_active_)
-                        return;
-                    spdlog::error("[{}] Failed to upload moonraker.conf: {}", get_name(),
-                                  err.message);
-                    tok.defer([this]() {
-                        if (!wizard_active_)
-                            return;
-                        set_status(
-                            lv_tr("Failed to update moonraker.conf.\nCheck printer connection."));
-                        show_action_button(lv_tr("Retry"),
-                                           [this]() { download_and_modify_config(); });
-                    });
-                });
-        },
+            });
+    };
+    if (present) {
+        ensure_include();
+        return;
+    }
+    api_->transfers().upload_file(
+        "config", "helixscreen.conf", new_helix, ensure_include,
         [this, tok](const MoonrakerError& err) {
             if (tok.expired() || !wizard_active_)
                 return;
@@ -547,22 +528,17 @@ bool TimelapseInstallOverlay::has_timelapse_section(const std::string& content) 
 }
 
 std::string TimelapseInstallOverlay::append_timelapse_config(const std::string& content) {
-    std::string result = content;
-    // Ensure trailing newline
-    if (!result.empty() && result.back() != '\n') {
-        result += '\n';
-    }
-    result += "\n";
-    result += "# Timelapse - added by HelixScreen\n";
-    result += "[timelapse]\n";
-    result += "\n";
-    result += "[update_manager timelapse]\n";
-    result += "type: git_repo\n";
-    result += "primary_branch: main\n";
-    result += "path: ~/moonraker-timelapse\n";
-    result += "origin: https://github.com/mainsail-crew/moonraker-timelapse.git\n";
-    result += "managed_services: klipper moonraker\n";
-    return result;
+    if (has_timelapse_section(content))
+        return content;
+    auto result = helix::MoonrakerConfigManager::add_section(
+        content, "timelapse", {}, "Timelapse - added by HelixScreen");
+    return helix::MoonrakerConfigManager::add_section(
+        result, "update_manager timelapse",
+        {{"type", "git_repo"},
+         {"primary_branch", "main"},
+         {"path", "~/moonraker-timelapse"},
+         {"origin", "https://github.com/mainsail-crew/moonraker-timelapse.git"},
+         {"managed_services", "klipper moonraker"}});
 }
 
 // ============================================================================

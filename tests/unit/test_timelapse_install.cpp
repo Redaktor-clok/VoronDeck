@@ -157,18 +157,12 @@ TEST_CASE("append_timelapse_config: result is valid with has_timelapse_section",
     REQUIRE(TimelapseInstallOverlay::has_timelapse_section(result) == true);
 }
 
-TEST_CASE("MoonrakerConfigManager produces valid timelapse config", "[timelapse][config_manager]") {
-    std::string content = "";
-    auto result = helix::MoonrakerConfigManager::add_section(content, "timelapse", {},
-                                                             "Timelapse - added by HelixScreen");
-    result = helix::MoonrakerConfigManager::add_section(
-        result, "update_manager timelapse",
-        {{"type", "git_repo"},
-         {"primary_branch", "main"},
-         {"path", "~/moonraker-timelapse"},
-         {"origin", "https://github.com/mainsail-crew/moonraker-timelapse.git"},
-         {"managed_services", "klipper moonraker"}});
-
+TEST_CASE("Timelapse retry preserves existing settings", "[timelapse][config_manager]") {
+    const std::string custom = "[timelapse]\nsnapshoturl: http://camera/snapshot\n";
+    REQUIRE(TimelapseInstallOverlay::append_timelapse_config(custom) == custom);
+    const auto result = TimelapseInstallOverlay::append_timelapse_config("[spoolman]\n");
+    REQUIRE(TimelapseInstallOverlay::append_timelapse_config(result) == result);
+    REQUIRE(result.find("[spoolman]") == 0);
     REQUIRE(helix::MoonrakerConfigManager::has_section(result, "timelapse") == true);
     REQUIRE(helix::MoonrakerConfigManager::has_section(result, "update_manager timelapse") == true);
     REQUIRE(result.find("type: git_repo") != std::string::npos);

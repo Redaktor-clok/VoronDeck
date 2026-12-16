@@ -523,41 +523,6 @@ int safe_exec(const std::vector<std::string>& args, bool capture_stderr = false)
 }
 
 /**
- * @brief Clean up stale .old backup directory left by a previous update.
- *
- * When the in-app updater runs install.sh under systemd's NoNewPrivileges
- * constraint, the cleanup_old_install step can fail silently (sudo is blocked).
- * This leaves a helixscreen.old directory that wastes disk space.  We clean it
- * up at startup since we know the new version launched successfully.
- */
-void cleanup_stale_old_install() {
-    std::string install_root = app_get_install_root();
-    if (install_root.empty()) {
-        return;
-    }
-
-    std::string old_dir = install_root + ".old";
-    struct stat st {};
-    if (stat(old_dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
-        return; // no .old directory
-    }
-
-    spdlog::info("[UpdateChecker] Found stale backup from previous update: {}", old_dir);
-
-    const std::string rm_bin = resolve_tool("rm");
-    int ret = safe_exec({rm_bin, "-rf", old_dir});
-    if (ret == 0) {
-        spdlog::info("[UpdateChecker] Cleaned up stale backup: {}", old_dir);
-    } else {
-        spdlog::warn("[UpdateChecker] Could not remove stale backup {} (exit {})", old_dir, ret);
-    }
-
-    // Rolling backups in /var/lib/ and $HOME/.helixscreen/ are maintained by Config::save()
-    // and Config::init() — do NOT delete them here. They protect against Moonraker
-    // wiping the install directory during updates.
-}
-
-/**
  * @brief Extract a single member from a .tar.gz tarball.
  *
  * Tries GNU tar xzf first; falls back to cp+gunzip+tar for BusyBox compat.
@@ -872,10 +837,6 @@ void UpdateChecker::init() {
     // thread, so the debug bundle can report channel/manifest URL from its
     // worker thread even when no check has ever run.
     refresh_config_snapshot();
-
-    // Clean up stale .old backup from a previous in-app update that may have
-    // failed to remove it (e.g., NoNewPrivileges blocked sudo rm).
-    cleanup_stale_old_install();
 
     // Repair a stale/missing asset_name in release_info.json before anything can
     // ask Moonraker to update us. Self-healing is the point: an install with a

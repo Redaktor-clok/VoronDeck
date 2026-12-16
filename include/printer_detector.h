@@ -112,6 +112,7 @@ struct BuildVolume {
     float plate_x_max = 0.0f;
     float plate_y_min = 0.0f;
     float plate_y_max = 0.0f;
+    bool has_awd_steppers = false; ///< Extra X/Y belt motors can occupy the front corners.
 
     /// Printable size along X and Y, for display and reporting: the declared bed
     /// where the firmware states one, else printable_axis_span() of the travel.

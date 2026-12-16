@@ -631,31 +631,15 @@ TEST_CASE_METHOD(TempGraphTestFixture, "Set series gradient", "[ui][config]") {
     ui_temp_graph_t* graph = ui_temp_graph_create(screen);
     REQUIRE(graph != nullptr);
 
-    SECTION("Set custom gradient opacities") {
+    SECTION("Set custom and boundary gradient opacities") {
         SeriesId id = ui_temp_graph_add_series(graph, "Nozzle", lv_color_hex(0xFF5722));
-
-        ui_temp_graph_set_series_gradient(graph, id, LV_OPA_80, LV_OPA_20);
-
-        REQUIRE(graph->series_meta[0].gradient_bottom_opa == LV_OPA_80);
-        REQUIRE(graph->series_meta[0].gradient_top_opa == LV_OPA_20);
-    }
-
-    SECTION("Set gradient to full opacity") {
-        SeriesId id = ui_temp_graph_add_series(graph, "Nozzle", lv_color_hex(0xFF5722));
-
-        ui_temp_graph_set_series_gradient(graph, id, LV_OPA_COVER, LV_OPA_COVER);
-
-        REQUIRE(graph->series_meta[0].gradient_bottom_opa == LV_OPA_COVER);
-        REQUIRE(graph->series_meta[0].gradient_top_opa == LV_OPA_COVER);
-    }
-
-    SECTION("Set gradient to transparent") {
-        SeriesId id = ui_temp_graph_add_series(graph, "Nozzle", lv_color_hex(0xFF5722));
-
-        ui_temp_graph_set_series_gradient(graph, id, LV_OPA_TRANSP, LV_OPA_TRANSP);
-
-        REQUIRE(graph->series_meta[0].gradient_bottom_opa == LV_OPA_TRANSP);
-        REQUIRE(graph->series_meta[0].gradient_top_opa == LV_OPA_TRANSP);
+        for (auto [bottom, top] : {std::pair{LV_OPA_80, LV_OPA_20},
+                                  std::pair{LV_OPA_COVER, LV_OPA_COVER},
+                                  std::pair{LV_OPA_TRANSP, LV_OPA_TRANSP}}) {
+            ui_temp_graph_set_series_gradient(graph, id, bottom, top);
+            REQUIRE(graph->series_meta[0].gradient_bottom_opa == bottom);
+            REQUIRE(graph->series_meta[0].gradient_top_opa == top);
+        }
     }
 
     SECTION("Set gradient on invalid series ID is safe") {
@@ -1559,6 +1543,18 @@ TEST_CASE_METHOD(LVGLTestFixture, "ui_temp_graph: a frame rebuilds a stale gradi
     lv_refr_now(nullptr);
 
     CHECK_FALSE(ui_temp_graph_gradient_cache_is_dirty(graph));
+    REQUIRE(graph->gradient_cache_buf != nullptr);
+    for (int w : {380, 360, 340, 320, 300}) {
+        const auto old_width = graph->gradient_cache_w;
+        const auto previous = reinterpret_cast<uintptr_t>(graph->gradient_cache_buf);
+        lv_obj_set_size(ui_temp_graph_get_chart(graph), w, w / 2);
+        ui_temp_graph_update_series(graph, s, 150.0f);
+        lv_refr_now(nullptr);
+        REQUIRE(graph->gradient_cache_w != old_width);
+        REQUIRE(graph->gradient_cache_buf != nullptr);
+        CHECK(reinterpret_cast<uintptr_t>(graph->gradient_cache_buf) != previous);
+        CHECK(lv_image_get_src(graph->gradient_canvas) == graph->gradient_cache_buf);
+    }
     ui_temp_graph_destroy(graph);
 }
 

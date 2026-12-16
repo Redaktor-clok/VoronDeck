@@ -21,6 +21,7 @@ namespace belt_settle {
 inline constexpr int kLaps = 3;
 inline constexpr float kInsetMinMm = 20.0f; ///< laps stay at least this far inside the limits
 inline constexpr float kInsetSpanFraction = 0.07f; ///< ...or this share of the axis span, if larger
+inline constexpr float kAwdFrontClearanceMm = 50.0f;
 /// With several tools, the laps keep to the central half of each axis: parked
 /// tools and their docks sit inside the travel.
 inline constexpr float kMultiToolInsetSpanFraction = 0.25f;
@@ -47,6 +48,10 @@ struct BeltSettleInputs {
     float origin_z = 0.0f;
     float max_velocity_mm_s = 0.0f; ///< toolhead max_velocity; 0 when not yet reported
     int tool_count = 1;             ///< physical toolheads; docks are in the travel past one
+    bool awd = false;
+    struct Plate {
+        float x_min, x_max, y_min, y_max;
+    } plate{}; ///< Rectangular mesh bounds in machine coordinates, all zero when absent.
 };
 
 enum class BeltSettleRefusal {

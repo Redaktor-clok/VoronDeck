@@ -14,9 +14,7 @@ namespace {
 
 BeltSettleInputs square_bed(float side, std::array<float, 3> probe, float max_velocity) {
     BeltSettleInputs in;
-    in.x_min = 0.0f;
     in.x_max = side;
-    in.y_min = 0.0f;
     in.y_max = side;
     in.has_xy_limits = true;
     in.probe_point = probe;
@@ -65,9 +63,11 @@ TEST_CASE("a Voron 2.4 300 laps 21 mm inside its 300x305 travel at 300 mm/s", "[
     CHECK(lines[5] == "G1 X279.0 Y283.6");
 }
 
-TEST_CASE("a K1C's 229x227 travel takes the 20 mm minimum inset", "[belt][settle]") {
-    BeltSettleInputs in = square_bed(229.0f, {114.5f, 113.5f, 20.0f}, 500.0f);
-    in.y_max = 227.0f;
+TEST_CASE("small beds take the 20 mm minimum inset", "[belt][settle]") {
+    const bool square = GENERATE(true, false);
+    auto in = square ? square_bed(120.0f, {60.0f, 60.0f, 20.0f}, 500.0f)
+                     : square_bed(229.0f, {114.5f, 113.5f, 20.0f}, 500.0f);
+    in.y_max = square ? 120.0f : 227.0f;
     const auto plan = plan_belt_settle(in);
     REQUIRE(plan.refusal == BeltSettleRefusal::NONE);
     CHECK(plan.inset_x_mm == Catch::Approx(20.0f));
@@ -76,7 +76,7 @@ TEST_CASE("a K1C's 229x227 travel takes the 20 mm minimum inset", "[belt][settle
     const auto lines = helix::test::script_lines(plan.gcode);
     REQUIRE(lines.size() >= 6);
     CHECK(lines[3] == "G1 X20.0 Y20.0 F18000");
-    CHECK(lines[5] == "G1 X209.0 Y207.0");
+    CHECK(lines[5] == (square ? "G1 X100.0 Y100.0" : "G1 X209.0 Y207.0"));
 }
 
 TEST_CASE("speed is 0.6 x max_velocity below 500", "[belt][settle]") {
@@ -89,28 +89,23 @@ TEST_CASE("speed is 0.6 x max_velocity below 500", "[belt][settle]") {
     CHECK(lines[3] == "G1 X24.5 Y24.5 F7200");
 }
 
-TEST_CASE("the inset is 20 mm on a small bed", "[belt][settle]") {
-    const auto plan = plan_belt_settle(square_bed(120.0f, {60.0f, 60.0f, 20.0f}, 500.0f));
-    REQUIRE(plan.refusal == BeltSettleRefusal::NONE);
-    CHECK(plan.inset_x_mm == Catch::Approx(20.0f));
-    CHECK(plan.inset_y_mm == Catch::Approx(20.0f));
-    const auto lines = helix::test::script_lines(plan.gcode);
-    REQUIRE(lines.size() >= 6);
-    CHECK(lines[3] == "G1 X20.0 Y20.0 F18000");
-    CHECK(lines[5] == "G1 X100.0 Y100.0");
-}
-
 TEST_CASE("a homing origin shifts every coordinate", "[belt][settle]") {
     BeltSettleInputs in = square_bed(350.0f, {175.0f, 175.0f, 20.0f}, 500.0f);
     in.origin_x = 5.0f;
     in.origin_y = -3.0f;
     in.origin_z = 0.2f;
+    const bool awd = GENERATE(true, false);
+    if (awd) {
+        in.awd = true;
+        in.plate = {35, 310, 40, 290};
+    }
     const auto plan = plan_belt_settle(in);
     REQUIRE(plan.refusal == BeltSettleRefusal::NONE);
     const auto lines = helix::test::script_lines(plan.gcode);
     REQUIRE(lines.size() == 4 + 4 * belt_settle::kLaps + 3);
     CHECK(lines[2] == "G1 Z19.8 F18000");
-    CHECK(lines[3] == "G1 X19.5 Y27.5 F18000");
+    CHECK(lines[3] == (awd ? "G1 X30.0 Y53.0 F18000" : "G1 X19.5 Y27.5 F18000"));
+    CHECK(lines[5] == (awd ? "G1 X305.0 Y293.0" : "G1 X320.5 Y328.5"));
     CHECK(lines[lines.size() - 3] == "G1 X170.0 Y178.0");
 }
 
@@ -142,6 +137,11 @@ TEST_CASE("settling refuses, and sends nothing, when it cannot plan", "[belt][se
     SECTION("a 50 mm bed leaves a 10 mm side") {
         expect_refusal(square_bed(50.0f, {25.0f, 25.0f, 20.0f}, 500.0f),
                        BeltSettleRefusal::SPAN_TOO_SMALL);
+    }
+    SECTION("too little travel over the plate") {
+        auto in = good;
+        in.plate = {165, 180, 40, 290};
+        expect_refusal(in, BeltSettleRefusal::SPAN_TOO_SMALL);
     }
     SECTION("refusals are checked in enum order") {
         auto in = good;

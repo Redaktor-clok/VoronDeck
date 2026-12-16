@@ -24,26 +24,40 @@ BeltSettlePlan plan_belt_settle(const BeltSettleInputs& in) {
     namespace bs = belt_settle;
     BeltSettlePlan plan;
 
-    if (!in.has_xy_limits) {
+    if (!in.has_xy_limits || !std::isfinite(in.x_max - in.x_min) ||
+        !std::isfinite(in.y_max - in.y_min) || !std::isfinite(in.origin_x) ||
+        !std::isfinite(in.origin_y) || !std::isfinite(in.origin_z)) {
         plan.refusal = BeltSettleRefusal::NO_AXIS_LIMITS;
         return plan;
     }
-    if (!in.probe_point) {
+    if (!in.probe_point || !std::all_of(in.probe_point->begin(), in.probe_point->end(),
+                                        [](float v) { return std::isfinite(v); })) {
         plan.refusal = BeltSettleRefusal::NO_PROBE_POINT;
         return plan;
     }
-    if (!(in.max_velocity_mm_s > 0.0f)) {
+    if (!(in.max_velocity_mm_s > 0.0f) || !std::isfinite(in.max_velocity_mm_s)) {
         plan.refusal = BeltSettleRefusal::NO_VELOCITY;
         return plan;
     }
 
     const float inset_x = inset_for(in.x_max - in.x_min, in.tool_count);
     const float inset_y = inset_for(in.y_max - in.y_min, in.tool_count);
-    // Machine-space rectangle corners.
-    const float x0 = in.x_min + inset_x;
-    const float x1 = in.x_max - inset_x;
-    const float y0 = in.y_min + inset_y;
-    const float y1 = in.y_max - inset_y;
+    // Intersect in machine space before applying the homing origin. Keep the larger dock inset.
+    float x0 = in.x_min + inset_x;
+    float x1 = in.x_max - inset_x;
+    float y0 = in.y_min + (in.awd ? std::max(inset_y, bs::kAwdFrontClearanceMm) : inset_y);
+    float y1 = in.y_max - inset_y;
+    const auto& p = in.plate;
+    if (p.x_min != 0 || p.x_max != 0 || p.y_min != 0 || p.y_max != 0) {
+        if (!std::isfinite(p.x_max - p.x_min) || !std::isfinite(p.y_max - p.y_min)) {
+            plan.refusal = BeltSettleRefusal::NO_AXIS_LIMITS;
+            return plan;
+        }
+        x0 = std::max(x0, p.x_min);
+        x1 = std::min(x1, p.x_max);
+        y0 = std::max(y0, p.y_min);
+        y1 = std::min(y1, p.y_max);
+    }
     const float side_x = x1 - x0;
     const float side_y = y1 - y0;
     if (side_x < bs::kMinSideMm || side_y < bs::kMinSideMm) {
