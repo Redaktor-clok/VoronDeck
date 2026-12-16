@@ -292,13 +292,18 @@ TEST_CASE_METHOD(OptimisticSidebarFixture,
     let_watchdog_run();
     CHECK(shown_action() == AmsAction::HEATING);
 
-    // HH's first real signal drives from here on, including its Idle at the end.
+    // The blocking macro can pause at Idle between phases before its reply.
     hh.feed_mmu({{"action", "Unloading"}});
     let_watchdog_run();
     CHECK(shown_action() == AmsAction::UNLOADING);
     CHECK(AmsState::instance().is_filament_operation_active());
 
     hh.feed_mmu({{"action", "Idle"}});
+    let_watchdog_run();
+    CHECK(shown_action() == AmsAction::UNLOADING);
+    CHECK_FALSE(hh.unload_filament(1).success());
+    CHECK(api_.sent.size() == 1);
+    api_.ack_held();
     let_watchdog_run();
     CHECK(shown_action() == AmsAction::IDLE);
 }
@@ -633,9 +638,21 @@ TEST_CASE_METHOD(OptimisticSidebarFixture,
         settle_queue();
         CHECK(ignored_ticks() == before + 1);
     }
-    SECTION("an older reply cannot fail the next dispatch") {
+    SECTION("a lost connection releases the next dispatch") {
+        api_.connection_lost.insert("T1");
         REQUIRE(hh.load_filament(1).success());
+        settle_queue();
+        REQUIRE(hh.load_filament(2).success());
+        api_.ack_held();
+        settle_queue();
+        CHECK(ignored_ticks() == before + 1);
+    }
+    SECTION("an older reply cannot fail a retry after an error") {
+        REQUIRE(hh.load_filament(1).success());
+        CHECK_FALSE(hh.load_filament(2).success());
         REQUIRE(api_.held_acks.size() == 1);
+        hh.feed_mmu({{"action", "Error"}});
+        hh.feed_mmu({{"action", "Idle"}});
         auto old = std::move(api_.held_acks.front());
         api_.held_acks.clear();
         REQUIRE(hh.load_filament(2).success());
@@ -645,6 +662,15 @@ TEST_CASE_METHOD(OptimisticSidebarFixture,
         api_.ack_held();
         settle_queue();
         CHECK(ignored_ticks() == before + 1);
+    }
+    SECTION("a late homing reply after stop does not send the tool change") {
+        hh.homed = false;
+        REQUIRE(hh.load_filament(1).success());
+        REQUIRE(api_.sent == std::vector<std::string>{"G28"});
+        hh.stop();
+        api_.ack_held();
+        settle_queue();
+        CHECK(api_.sent.size() == 1);
     }
     SECTION("an unhomed printer homes first, then the load runs") {
         hh.homed = false;

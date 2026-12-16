@@ -71,22 +71,13 @@ using helix::StepOperationType;
 
 namespace helix {
 
-/**
- * @brief Test helper class providing access to AmsBackendHappyHare internals
- *
- * This class provides controlled access to private members for unit testing.
- * It does NOT start the backend (no Moonraker connection needed).
- */
+/// Test backend without a live Moonraker connection.
 class AmsBackendHappyHareTestHelper : public AmsBackendHappyHare {
   public:
     AmsBackendHappyHareTestHelper(IMoonrakerAPI* api = nullptr,
                                   helix::IMoonrakerClient* client = nullptr)
         : AmsBackendHappyHare(api, client), has_api_(api != nullptr) {}
 
-    /**
-     * @brief Initialize test gates with default SlotInfo
-     * @param count Number of gates to create
-     */
     /// Feed a printer.mmu gate_spool_id array, as a v4 status update would.
     void feed_mmu_gate_spool_ids(const std::vector<int>& ids) {
         feed_mmu_status({{"gate_spool_id", ids}});
@@ -101,16 +92,8 @@ class AmsBackendHappyHareTestHelper : public AmsBackendHappyHare {
         handle_status_update(notification);
     }
 
-    /// Feed a printer.mmu gate_status array (0 empty, 1 available, 2 loaded),
-    /// as a status update would.
     void feed_mmu_gate_status(const std::vector<int>& statuses) {
-        nlohmann::json mmu;
-        mmu["gate_status"] = statuses;
-        nlohmann::json params;
-        params["mmu"] = mmu;
-        nlohmann::json notification;
-        notification["params"] = nlohmann::json::array({params, 0.0});
-        handle_status_update(notification);
+        feed_mmu_status({{"gate_status", statuses}});
     }
 
     /// Seed a user override directly (no persist round-trip), as the AFC
@@ -2972,29 +2955,23 @@ TEST_CASE_METHOD(LVGLTestFixture,
     ams.set_active_step_operation(StepOperationType::LOAD_SWAP);
     ams.set_narration_phase(-1, "");
 
-    auto hh = std::make_unique<AmsBackendHappyHareTestHelper>();
+    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> hh;
     hh->initialize_test_gates(4);
-    auto* hh_raw = hh.get();
-    ams.set_backend(std::move(hh)); // backend now reachable for the index subject
-
     auto feed_action = [&](const char* action) {
-        nlohmann::json mmu;
-        mmu["action"] = action;
-        hh_raw->test_parse_mmu_state(mmu);
-        helix::ui::UpdateQueue::instance().drain(); // flush the deferred set
+        hh->feed_mmu_status({{"action", action}});
+        helix::ui::UpdateQueue::instance().drain();
     };
 
     feed_action("Heating");
     CHECK(lv_subject_get_int(ams.get_toolchange_step_subject()) == 0); // "heat" = index 0
 
     feed_action("Loading");
-    // "feed" is index 5 in the LOAD_SWAP template.
+    CHECK(lv_subject_get_int(ams.get_toolchange_step_subject()) == 5);
+    feed_action("Heating"); // A top-up during the same change.
     CHECK(lv_subject_get_int(ams.get_toolchange_step_subject()) == 5);
 
     feed_action("Purging");
     CHECK(lv_subject_get_int(ams.get_toolchange_step_subject()) == 6); // "purge" = index 6
-
-    ams.set_backend(nullptr);
 }
 
 TEST_CASE_METHOD(LVGLTestFixture,
@@ -3010,14 +2987,9 @@ TEST_CASE_METHOD(LVGLTestFixture,
     ams.set_narration_phase(-1, "");
     ams.set_active_step_operation(StepOperationType::UNLOAD);
 
-    auto hh = std::make_unique<AmsBackendHappyHareTestHelper>();
+    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> hh;
     hh->initialize_test_gates(4);
-    auto* hh_raw = hh.get();
-    ams.set_backend(std::move(hh));
-
-    nlohmann::json mmu;
-    mmu["action"] = "Selecting";
-    hh_raw->test_parse_mmu_state(mmu);
+    hh->feed_mmu_status({{"action", "Selecting"}});
     helix::ui::UpdateQueue::instance().drain();
     // UNLOAD has no "select" step, so nothing lights yet.
     CHECK(lv_subject_get_int(ams.get_toolchange_step_subject()) == -1);
@@ -3026,7 +2998,6 @@ TEST_CASE_METHOD(LVGLTestFixture,
     CHECK(lv_subject_get_int(ams.get_toolchange_step_subject()) == 4); // "select" = index 4
 
     ams.set_narration_phase(-1, "");
-    ams.set_backend(nullptr);
 }
 
 // Override store — user identity Happy Hare's gate map cannot hold

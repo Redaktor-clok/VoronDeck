@@ -77,6 +77,11 @@ class AmsBackendHappyHare : public AmsSubscriptionBackend {
      */
     AmsBackendHappyHare(IMoonrakerAPI* api, helix::IMoonrakerClient* client);
     ~AmsBackendHappyHare() override;
+    void before_disconnect() override;
+    void on_klipper_restarted() override {
+        before_disconnect();
+        AmsSubscriptionBackend::on_klipper_restarted();
+    }
 
     /// The `mmu` fields this backend reads, as a `printer.objects.subscribe` objects map.
     /// The list is a strict allowlist: `nullptr` would make Klipper serialize every
@@ -399,7 +404,7 @@ class AmsBackendHappyHare : public AmsSubscriptionBackend {
     // --- AmsSubscriptionBackend hooks ---
     void on_started() override;
     void on_stopping() override {
-        ++filament_op_seq_; // stop() holds mutex_; invalidate a delayed reply
+        end_filament_op_locked(/*interrupted=*/true);
     }
     void handle_status(const nlohmann::json& status) override;
     const char* backend_log_tag() const override {
@@ -757,10 +762,20 @@ class AmsBackendHappyHare : public AmsSubscriptionBackend {
     // made against: suppression ends on a differing value, a key published
     // empty, the re-bind verdict in the gate_spool_id parse, or a clear.
 
-    // Path visualization state
-    // Protected by mutex_. Only the newest command may report a missing start.
+    // A single blocking macro can alternate between motion and Idle before its reply.
+    enum class FilamentReply { NONE, QUEUED, ACTIVE, GAP };
+    FilamentReply filament_reply_ = FilamentReply::NONE;
     uint64_t filament_op_seq_ = 0;
-    bool filament_op_left_idle_ = false;
+    void end_filament_op_locked(bool interrupted = false) {
+        if (filament_reply_ == FilamentReply::GAP ||
+            (interrupted && filament_reply_ == FilamentReply::ACTIVE)) {
+            system_info_.action = AmsAction::IDLE;
+            system_info_.operation_detail.clear();
+        }
+        filament_reply_ = FilamentReply::NONE;
+    }
+
+    // Path visualization state
     int filament_pos_{0};     ///< Happy Hare filament_pos value
     int bowden_progress_{-1}; ///< Bowden loading progress 0-100% (-1=unavailable, v4)
     PathSegment error_segment_{PathSegment::NONE}; ///< Inferred error location

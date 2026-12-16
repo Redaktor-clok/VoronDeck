@@ -215,6 +215,7 @@ class AmsSubscriptionBackend : public AmsBackend {
     ///                   drops both callbacks. Only for a caller whose sequence
     ///                   cannot go on without the answer; every other caller
     ///                   keeps the gate.
+    /// @param after_home_valid Optional guard against a late G28 reply after cancellation.
     ///
     /// @warning Call from the main thread only — checks toolhead_homed(),
     /// which (in the production override) reads an LVGL subject.
@@ -224,7 +225,7 @@ class AmsSubscriptionBackend : public AmsBackend {
         uint32_t timeout_ms = IMoonrakerAPI::kAmsOperationTimeoutMs, bool skip_homing = false,
         bool silent = true, std::optional<bool> caller_surfaces_errors = std::nullopt,
         helix::SharedCallback<void(const MoonrakerError&)> on_predispatch_error = nullptr,
-        bool bypass_busy_gate = false);
+        bool bypass_busy_gate = false, helix::SharedCallback<bool()> after_home_valid = nullptr);
 
     /// Repaints the SlotInfo cached_slot_locked() names from its lane, under
     /// mutex_. Call without holding mutex_.

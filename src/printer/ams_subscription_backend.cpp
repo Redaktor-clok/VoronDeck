@@ -795,8 +795,8 @@ AmsError AmsSubscriptionBackend::ensure_homed_then(
     std::string gcode, helix::SharedCallback<void()> on_complete,
     helix::SharedCallback<void(const MoonrakerError&)> on_error, uint32_t timeout_ms,
     bool skip_homing, bool silent, std::optional<bool> caller_surfaces_errors,
-    helix::SharedCallback<void(const MoonrakerError&)> on_predispatch_error,
-    bool bypass_busy_gate) {
+    helix::SharedCallback<void(const MoonrakerError&)> on_predispatch_error, bool bypass_busy_gate,
+    helix::SharedCallback<bool()> after_home_valid) {
     // The homed answer comes from the live homed_axes subject, not an RPC:
     // toolhead is in the standing objects.subscribe set, so querying it again
     // was a redundant round trip. skip_homing short-circuits the check
@@ -834,8 +834,9 @@ AmsError AmsSubscriptionBackend::ensure_homed_then(
             handle_dispatch_error(synthetic, pre_err);
             return AmsErrorHelper::success();
         }
-        dispatch_payload(std::move(gcode), std::move(on_complete), std::move(on_error), timeout_ms,
-                         silent, caller_surfaces_errors, bypass_busy_gate);
+        if (!after_home_valid || after_home_valid())
+            dispatch_payload(std::move(gcode), std::move(on_complete), std::move(on_error),
+                             timeout_ms, silent, caller_surfaces_errors, bypass_busy_gate);
         return AmsErrorHelper::success();
     }
 
@@ -843,12 +844,14 @@ AmsError AmsSubscriptionBackend::ensure_homed_then(
     api_->execute_gcode(
         "G28",
         [this, token, gcode = std::move(gcode), on_complete, on_error, timeout_ms, silent,
-         caller_surfaces_errors, bypass_busy_gate]() {
+         caller_surfaces_errors, bypass_busy_gate, after_home_valid]() {
             // L081 Mechanism C: the ack lands on a bg thread and dispatch_payload
             // touches api_/members. Marshal to main.
             token.defer("AmsSubscriptionBackend::ensure_homed_then_g28_success",
                         [this, gcode, on_complete, on_error, timeout_ms, silent,
-                         caller_surfaces_errors, bypass_busy_gate]() {
+                         caller_surfaces_errors, bypass_busy_gate, after_home_valid]() {
+                            if (after_home_valid && !after_home_valid())
+                                return;
                             dispatch_payload(gcode, on_complete, on_error, timeout_ms, silent,
                                              caller_surfaces_errors, bypass_busy_gate);
                         });

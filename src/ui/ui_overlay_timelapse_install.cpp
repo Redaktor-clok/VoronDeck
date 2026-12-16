@@ -530,8 +530,8 @@ bool TimelapseInstallOverlay::has_timelapse_section(const std::string& content) 
 std::string TimelapseInstallOverlay::append_timelapse_config(const std::string& content) {
     if (has_timelapse_section(content))
         return content;
-    auto result = helix::MoonrakerConfigManager::add_section(
-        content, "timelapse", {}, "Timelapse - added by HelixScreen");
+    auto result = helix::MoonrakerConfigManager::add_section(content, "timelapse", {},
+                                                             "Timelapse - added by HelixScreen");
     return helix::MoonrakerConfigManager::add_section(
         result, "update_manager timelapse",
         {{"type", "git_repo"},

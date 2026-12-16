@@ -238,17 +238,15 @@ void AmsBackendHappyHare::on_started() {
     query_config_from_printer();
 }
 
-// stop(), release_subscriptions(), is_running() provided by AmsSubscriptionBackend
-
-// ============================================================================
-// Event System
-// ============================================================================
-
-// set_event_callback() and emit_event() provided by AmsSubscriptionBackend
-
-// ============================================================================
-// State Queries
-// ============================================================================
+void AmsBackendHappyHare::before_disconnect() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (filament_reply_ == FilamentReply::NONE)
+            return;
+        end_filament_op_locked(/*interrupted=*/true);
+    }
+    emit_event(kEventError, "Filament operation interrupted");
+}
 
 AmsSystemInfo AmsBackendHappyHare::get_system_info() const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -456,14 +454,16 @@ void AmsBackendHappyHare::handle_status(const nlohmann::json& params) {
         entry_sensor_objects_seen_ = true;
     }
 
-    // Parse MMU core state if present.
+    bool interrupted = false;
     const bool mmu_present = params.contains("mmu") && params["mmu"].is_object();
     if (mmu_present) {
         const happy_hare::MmuStatusDelta delta = happy_hare::parse_mmu_status(params["mmu"]);
         MmuFrame frame;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            const bool pending = filament_reply_ != FilamentReply::NONE;
             apply_mmu_status_locked(delta, frame);
+            interrupted = pending && filament_reply_ == FilamentReply::NONE;
         }
         // An insert nothing vouches for asks whether the stored record still
         // describes the spool that went in. The notice re-checks its own guards
@@ -491,7 +491,7 @@ void AmsBackendHappyHare::handle_status(const nlohmann::json& params) {
     // data; notify_status_update fires for every Klipper object (toolhead, temps,
     // ...), so an unconditional emit here would be a per-frame event storm.
     if (mmu_present || !entry_sensors.empty() || heater_updated || humidity_updated) {
-        emit_event(EVENT_STATE_CHANGED);
+        emit_event(interrupted ? kEventError : EVENT_STATE_CHANGED);
     }
 }
 
@@ -556,19 +556,21 @@ void AmsBackendHappyHare::apply_mmu_selector_locked(const happy_hare::MmuCoreDel
         spdlog::trace("[AMS HappyHare] Reason for pause: {}", reason_for_pause_);
     }
 
-    // printer.mmu.action: "Idle", "Loading", "Unloading", "Forming Tip",
-    // "Heating", "Checking", etc.
     if (core.action) {
-        system_info_.action = ams_action_from_string(*core.action);
-        if (system_info_.action != AmsAction::IDLE) {
-            filament_op_left_idle_ = true;
+        const auto action = ams_action_from_string(*core.action);
+        if (filament_reply_ != FilamentReply::NONE) {
+            if (action == AmsAction::ERROR || action == AmsAction::PAUSED) {
+                end_filament_op_locked();
+            } else if (action != AmsAction::IDLE) {
+                filament_reply_ = FilamentReply::ACTIVE;
+            } else if (filament_reply_ != FilamentReply::QUEUED) {
+                // Keep the last real action until the macro answers or advances.
+                filament_reply_ = FilamentReply::GAP;
+                return;
+            }
         }
+        system_info_.action = action;
         system_info_.operation_detail = *core.action;
-        spdlog::trace("[AMS HappyHare] Action: {} ({})", ams_action_to_string(system_info_.action),
-                      *core.action);
-
-        // Drive the toolchange step bar from the action transition (HH has no
-        // // narration). Deferred to main thread inside the helper.
         sync_narration_step();
     }
 }
@@ -1389,6 +1391,7 @@ void AmsBackendHappyHare::apply_fault_edge_locked(const MmuFrame& frame) {
     // After gate and filament_pos, so the marks land where this frame says.
     const bool faulted = !reason_for_pause_.empty();
     if (faulted && !frame.was_faulted) {
+        end_filament_op_locked();
         error_segment_ = faultpath::is_prep_runout(reason_for_pause_)
                              ? PathSegment::PREP
                              : path_segment_from_happy_hare_pos(filament_pos_);
@@ -1593,7 +1596,10 @@ void AmsBackendHappyHare::sync_narration_step() {
     // Resolved on the main thread, against the operation the step bar holds then.
     auto tok = lifetime_.token();
     tok.defer("AmsBackendHappyHare::sync_narration_step", [id = std::string(phase_id)]() {
-        AmsState::instance().apply_narration_phase_id(id);
+        auto& ams = AmsState::instance();
+        // Reheating mid-swap is not the first step of another operation.
+        if (id != "heat" || lv_subject_get_int(ams.get_toolchange_step_subject()) <= 0)
+            ams.apply_narration_phase_id(id);
     });
 }
 
@@ -2366,14 +2372,6 @@ void AmsBackendHappyHare::reapply_overrides() {
     }
 }
 
-// ============================================================================
-// Filament Operations
-// ============================================================================
-
-// check_preconditions() provided by AmsSubscriptionBackend
-
-// execute_gcode() provided by AmsSubscriptionBackend
-
 AmsError AmsBackendHappyHare::do_load_filament(int slot_index) {
     std::string cmd = "MMU_LOAD";
     {
@@ -2424,49 +2422,53 @@ AmsError AmsBackendHappyHare::dispatch_filament_op(std::string cmd) {
     uint64_t op;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (filament_reply_ != FilamentReply::NONE)
+            return AmsErrorHelper::busy("a filament operation");
         op = ++filament_op_seq_;
-        filament_op_left_idle_ = system_info_.action != AmsAction::IDLE;
+        filament_reply_ = FilamentReply::QUEUED;
     }
-    // A pre-op G28 can take many seconds. Only the payload reply comes after
-    // MMU_LOAD, MMU_UNLOAD or T<n> finishes and its queued action frames land.
-    return ensure_homed_then(
+    // A pre-op G28 is not the payload reply. A late reply cannot end a retry.
+    auto finish = [this, op](bool* ignored = nullptr) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (op != filament_op_seq_ || filament_reply_ == FilamentReply::NONE)
+            return false;
+        if (ignored)
+            *ignored =
+                filament_reply_ == FilamentReply::QUEUED && system_info_.action == AmsAction::IDLE;
+        end_filament_op_locked();
+        return true;
+    };
+    auto result = ensure_homed_then(
         cmd,
-        [this, op, cmd]() {
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                if (op != filament_op_seq_ || filament_op_left_idle_ ||
-                    system_info_.action != AmsAction::IDLE) {
-                    return;
-                }
-                ++filament_op_seq_;
-            }
-            emit_event(kEventOperationIgnored, cmd);
+        [this, finish, cmd]() {
+            bool ignored;
+            if (finish(&ignored))
+                emit_event(ignored ? kEventOperationIgnored : EVENT_STATE_CHANGED, cmd);
         },
-        [this](const MoonrakerError& err) {
-            spdlog::error("[AMS HappyHare] Filament operation failed: {}", err.message);
-            emit_event(kEventError, err.message);
+        [this, finish](const MoonrakerError& err) {
+            if (finish())
+                emit_event(kEventError, err.message);
         },
         IMoonrakerAPI::kAmsOperationTimeoutMs, /*skip_homing=*/false, /*silent=*/true,
-        // The callback above only logs, so Klipper's `!!` broadcast stays the
-        // thing that shows the user why.
-        /*caller_surfaces_errors=*/false);
+        /*caller_surfaces_errors=*/false, nullptr, /*bypass_busy_gate=*/false,
+        [this, op]() {
+            std::lock_guard<std::mutex> lock(mutex_);
+            return running_ && op == filament_op_seq_ && filament_reply_ != FilamentReply::NONE;
+        });
+    if (!result.success())
+        finish();
+    return result;
 }
 
 AmsError AmsBackendHappyHare::do_select_slot(int slot_index) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
 
-        AmsError gate_valid = validate_slot_index_locked(slot_index);
-        if (!gate_valid) {
-            return gate_valid;
-        }
+        if (auto valid = validate_slot_index_locked(slot_index); !valid)
+            return valid;
     }
-
-    // Send MMU_SELECT GATE={n} command (Happy Hare uses "gate" in its API)
-    const std::string cmd = fmt::format("MMU_SELECT GATE={}", slot_index);
-
     spdlog::info("[AMS HappyHare] Selecting slot {}", slot_index);
-    return execute_gcode(cmd);
+    return execute_gcode(fmt::format("MMU_SELECT GATE={}", slot_index));
 }
 
 AmsError AmsBackendHappyHare::do_change_tool(int tool_number) {
@@ -2478,12 +2480,8 @@ AmsError AmsBackendHappyHare::do_change_tool(int tool_number) {
             return AmsErrorHelper::tool_out_of_range(tool_number);
         }
     }
-
-    // Send T{n} command for standard tool change
-    const std::string cmd = fmt::format("T{}", tool_number);
-
     spdlog::info("[AMS HappyHare] Tool change to T{}", tool_number);
-    return dispatch_filament_op(cmd);
+    return dispatch_filament_op(fmt::format("T{}", tool_number));
 }
 
 // ============================================================================
