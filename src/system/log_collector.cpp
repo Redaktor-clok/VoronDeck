@@ -194,18 +194,47 @@ std::string tail_file(const std::vector<std::string>& paths, int num_lines) {
 }
 
 std::string tail_syslog_from(const std::vector<std::string>& paths, int num_lines) {
+    if (num_lines <= 0)
+        return {};
+
+    // Read a bounded snapshot backwards. Stop at the requested number of matches
+    // even if the host never rotates its system log, or keeps appending to it.
+    constexpr std::streamoff budget = 8 * 1024 * 1024;
     for (const auto& path : paths) {
-        std::ifstream file(path);
-        if (!file.good())
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        std::streamoff pos = file.tellg();
+        if (pos <= 0)
             continue;
 
+        const auto floor = std::max<std::streamoff>(0, pos - budget);
         std::deque<std::string> lines;
         std::string line;
-        while (std::getline(file, line)) {
-            if (is_helix_line(line)) {
-                push_bounded(lines, std::move(line), num_lines);
+        auto finish_line = [&]() {
+            std::reverse(line.begin(), line.end());
+            if (is_helix_line(line))
+                lines.push_front(std::move(line));
+            line.clear();
+        };
+        std::array<char, 8192> chunk;
+        while (pos > floor && static_cast<int>(lines.size()) < num_lines) {
+            const auto count = std::min<std::streamoff>(pos - floor, chunk.size());
+            pos -= count;
+            if (!file.seekg(pos).read(chunk.data(), count))
+                break;
+            for (auto i = count; i > 0; --i) {
+                const char ch = chunk[static_cast<size_t>(i - 1)];
+                if (ch != '\n') {
+                    line.push_back(ch);
+                } else {
+                    finish_line();
+                    if (static_cast<int>(lines.size()) == num_lines)
+                        break;
+                }
             }
         }
+        // A line cut at the byte limit or by a concurrent truncation is incomplete.
+        if (file && pos == 0 && !line.empty() && static_cast<int>(lines.size()) < num_lines)
+            finish_line();
 
         if (lines.empty())
             continue;

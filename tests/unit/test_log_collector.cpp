@@ -186,6 +186,32 @@ TEST_CASE("helix::logs::tail_syslog_from bounds output to num_lines", "[log_coll
     REQUIRE(result.find("entry 1\n") == std::string::npos);
 }
 
+TEST_CASE("helix::logs::tail_syslog_from drops old and cut lines at the scan limit",
+          "[log_collector]") {
+    TempDirGuard tmp;
+    auto path = tmp.path / "messages";
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << "helix-screen stale\n";
+        const std::string padding(8192, 'x');
+        for (int i = 0; i < 1024; ++i)
+            out << padding;
+        out << "helix-screen cut\nhelix-screen current\nhelix-watchdog last";
+    }
+    REQUIRE(helix::logs::tail_syslog_from({path.string()}, 10) ==
+            "helix-screen current\nhelix-watchdog last");
+    REQUIRE(helix::logs::tail_syslog_from({path.string()}, 1) == "helix-watchdog last");
+    REQUIRE(helix::logs::tail_syslog_from({path.string()}, 0).empty());
+}
+
+TEST_CASE("helix::logs::tail_syslog_from preserves lines across read chunks", "[log_collector]") {
+    TempDirGuard tmp;
+    auto path = tmp.path / "messages";
+    const std::string first = "helix-watchdog " + std::string(8300, 'x');
+    std::ofstream(path, std::ios::binary) << first << "\nother\nhelix-splash end\n";
+    REQUIRE(helix::logs::tail_syslog_from({path.string()}, 2) == first + "\nhelix-splash end");
+}
+
 TEST_CASE("helix::logs::tail_syslog_from falls through missing files", "[log_collector]") {
     TempDirGuard tmp;
     auto real = tmp.path / "syslog";

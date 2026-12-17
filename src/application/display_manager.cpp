@@ -1389,11 +1389,12 @@ void DisplayManager::install_color_transform_hook() {
                     f.px_map_y = area->y1;
                 }
                 // Map the LVGL render format to our LVGL-independent sink enum.
-                // The U1 DRM dumb buffer is RGB565 (16bpp); desktop/other paths
-                // are ARGB8888/XRGB8888 (32bpp, BGRA in memory).
                 switch (cf) {
                 case LV_COLOR_FORMAT_RGB565:
                     f.src_format = helix::RemoteScreenPixelFormat::RGB565;
+                    break;
+                case LV_COLOR_FORMAT_RGB888:
+                    f.src_format = helix::RemoteScreenPixelFormat::RGB888;
                     break;
                 case LV_COLOR_FORMAT_ARGB8888:
                 case LV_COLOR_FORMAT_XRGB8888:

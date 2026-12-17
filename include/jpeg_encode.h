@@ -11,7 +11,7 @@ namespace helix {
 /// Quality the screen server encodes at: text stays legible, a frame stays under ~120 KB.
 constexpr int kRemoteScreenJpegQuality = 70;
 
-/// Convert a w x h block at @p src_bpp 2 (RGB565 little-endian) or 4 (BGRA) into
+/// Convert a w x h block at @p src_bpp 2 (RGB565 little-endian), 3 (BGR), or 4 (BGRA) into
 /// tightly packed RGB888 at @p dst, which must hold w*h*3 bytes.
 void convert_to_rgb888(const uint8_t* src, uint32_t src_stride, int w, int h, int src_bpp,
                        uint8_t* dst);

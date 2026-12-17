@@ -16,12 +16,12 @@ void convert_to_rgb888(const uint8_t* src, uint32_t src_stride, int w, int h, in
     for (int y = 0; y < h; ++y) {
         const uint8_t* s = src + static_cast<size_t>(y) * src_stride;
         uint8_t* d = dst + static_cast<size_t>(y) * static_cast<size_t>(w) * 3;
-        if (src_bpp == 4) {
+        if (src_bpp == 4 || src_bpp == 3) {
             for (int x = 0; x < w; ++x) {
                 d[0] = s[2];
                 d[1] = s[1];
                 d[2] = s[0];
-                s += 4;
+                s += src_bpp;
                 d += 3;
             }
         } else {

@@ -8,6 +8,7 @@
 #include "json_utils.h"
 #include "moonraker_api_internal.h"
 #include "moonraker_gcode_guards.h"
+#include "printer_state.h"
 #include "spdlog/spdlog.h"
 #include "standing_print_options.h"
 #include "storage_report.h"
@@ -119,13 +120,18 @@ void MoonrakerJobAPI::resume_print(SuccessCallback on_success, ErrorCallback on_
 void MoonrakerJobAPI::cancel_print(SuccessCallback on_success, ErrorCallback on_error) {
     spdlog::info("[Moonraker API] Canceling print");
 
+    constexpr uint32_t kCancelInPrintStartTimeoutMs = 900000; // 15 min
+    // CANCEL_PRINT may wait for a long PRINT_START macro to release the G-code lock.
+    const auto timeout_ms = state_ && state_->print_state().is_in_print_start()
+                                ? kCancelInPrintStartTimeoutMs
+                                : kCancelTimeoutMs;
     client_.send_jsonrpc(
         "printer.print.cancel", json::object(),
         [on_success](json) {
             spdlog::info("[Moonraker API] Print canceled successfully");
             on_success();
         },
-        on_error, kCancelTimeoutMs);
+        on_error, timeout_ms);
 }
 
 // ============================================================================

@@ -339,8 +339,7 @@ void AbortManager::send_cancel_print() {
     cancel_timer_.reset(ct);
 
     // Use Moonraker RPC (printer.print.cancel) instead of raw CANCEL_PRINT gcode.
-    // The RPC calls Klipper's pause_resume/cancel endpoint which bypasses the gcode
-    // queue — works even if the queue blocks between our M115 probe and now.
+    // The reply may wait for PRINT_START. Keep the escalation timer independent.
     api_->job().cancel_print(
         lifetime_.bg_cb("AbortManager::cancel_ok", [this]() { on_cancel_success(); }),
         lifetime_.bg_cb("AbortManager::cancel_err", [this](const MoonrakerError& err) {

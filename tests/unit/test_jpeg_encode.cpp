@@ -61,6 +61,13 @@ std::vector<uint8_t> quadrant_rgb() {
 
 } // namespace
 
+TEST_CASE("jpeg: RGB888 draw buffer is BGR with row padding", "[jpeg]") {
+    const std::vector<uint8_t> src = {1, 2, 3, 99, 4, 5, 6, 99};
+    std::vector<uint8_t> out(6);
+    convert_to_rgb888(src.data(), 4, 1, 2, 3, out.data());
+    CHECK(out == std::vector<uint8_t>{3, 2, 1, 6, 5, 4});
+}
+
 TEST_CASE("jpeg: four-quadrant pattern decodes with dims and per-quadrant means within 8",
           "[jpeg]") {
     const auto rgb = quadrant_rgb();

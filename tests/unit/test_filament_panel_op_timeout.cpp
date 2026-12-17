@@ -18,6 +18,8 @@
 #include "ams_state.h"
 #include "ams_types.h"
 #include "filament_op_router.h"
+#include "i_moonraker_api.h"
+#include "misc/lv_timer_private.h"
 #include "tool_state.h"
 
 #include <lvgl.h>
@@ -201,6 +203,8 @@ TEST_CASE_METHOD(LVGLUITestFixture, "#1183: a timed-out backend load stops the s
     TA::execute_load(*h.panel);
     REQUIRE(TA::operation_active(*h.panel));
     REQUIRE(TA::op_load_state(*h.panel) == 1); // spinner running
+    REQUIRE(TA::operation_timer(*h.panel) != nullptr);
+    CHECK(TA::operation_timer(*h.panel)->period == helix::IMoonrakerAPI::kAmsOperationTimeoutMs);
 
     h.fire_operation_timeout();
 
@@ -290,6 +294,8 @@ TEST_CASE_METHOD(LVGLUITestFixture, "#1183: a timed-out gcode op stops its spinn
         TA::execute_extrude(*h.panel);
         REQUIRE(TA::operation_active(*h.panel));
         REQUIRE(TA::op_extrude_state(*h.panel) == 1);
+        REQUIRE(TA::operation_timer(*h.panel) != nullptr);
+        CHECK(TA::operation_timer(*h.panel)->period == helix::IMoonrakerAPI::kExtrusionTimeoutMs);
 
         h.arm_timeout_now();
         lv_timer_handler_safe();

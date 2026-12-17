@@ -87,6 +87,26 @@ TEST_CASE("blit: every src x dst format pair converts one known pixel", "[remote
     }
 }
 
+TEST_CASE("blit: RGB888 copies only to a matching target", "[remote_screen][blit]") {
+    const std::vector<uint8_t> src = {1, 2, 3, 99, 4, 5, 6, 99};
+    auto f = frame_of(src.data(), 0, 0, 0, 1, 4, RemoteScreenPixelFormat::RGB888, 1, 2);
+    f.px_map_len = src.size();
+    Target t(1, 2, 24);
+    REQUIRE(blit_remote_frame(f, t.view).status == BlitStatus::Copied);
+    CHECK(t.bytes == std::vector<uint8_t>{1, 2, 3, 4, 5, 6});
+
+    for (int bits : {16, 32}) {
+        Target other(1, 2, bits);
+        CHECK(blit_remote_frame(f, other.view).status == BlitStatus::UnknownFormat);
+        CHECK(other.bytes == std::vector<uint8_t>(other.bytes.size(), 0));
+        auto reverse = f;
+        reverse.src_format =
+            bits == 16 ? RemoteScreenPixelFormat::RGB565 : RemoteScreenPixelFormat::BGRA8888;
+        CHECK(blit_remote_frame(reverse, t.view).status == BlitStatus::UnknownFormat);
+        CHECK(t.bytes == std::vector<uint8_t>{1, 2, 3, 4, 5, 6});
+    }
+}
+
 TEST_CASE("blit: partial-mode origin reads the rect's own row 0", "[remote_screen][blit]") {
     // A 4x2 source holding only the dirty rect, which sits at (10,20) on a 32x32 display.
     std::vector<uint8_t> src(4 * 2 * 4);

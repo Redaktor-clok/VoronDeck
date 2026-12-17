@@ -44,6 +44,7 @@ std::string tail_syslog(int num_lines);
 /// supplied `paths` list instead of /var/log. Same filter as `tail_syslog`.
 /// Production code should call `tail_syslog()` — this exists so tests can
 /// feed fake syslog files without touching /var/log.
+/// Scans at most the last 8 MiB per file, skipping any partial line at the cutoff.
 std::string tail_syslog_from(const std::vector<std::string>& paths, int num_lines);
 
 /// Run `journalctl SYSLOG_IDENTIFIER=helix-screen -n NUM --no-pager -b 0` and

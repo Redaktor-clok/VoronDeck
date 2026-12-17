@@ -728,3 +728,25 @@ TEST_CASE_METHOD(BusyGuardApiFixture,
     CHECK_FALSE(error_called);
     CHECK_FALSE(mock_client.gcode_script_history().empty());
 }
+
+TEST_CASE_METHOD(BusyGuardApiFixture, "cancel waits longer only during PRINT_START",
+                 "[busy_guard][mock][cancel]") {
+    SECTION("a heat soak can hold the G-code lock for over five minutes") {
+        set_print_start_phase(state, PrintStartPhase::SOAKING);
+        api->job().cancel_print([]() {}, [](const MoonrakerError&) {});
+        REQUIRE(mock_client.last_send_method() == "printer.print.cancel");
+        CHECK(mock_client.last_send_timeout_ms() == 900000);
+    }
+    SECTION("ordinary cancellation keeps the five-minute deadline") {
+        set_print_start_phase(state, PrintStartPhase::IDLE);
+        api->job().cancel_print([]() {}, [](const MoonrakerError&) {});
+        REQUIRE(mock_client.last_send_method() == "printer.print.cancel");
+        CHECK(mock_client.last_send_timeout_ms() == 300000);
+    }
+    SECTION("no printer state keeps the ordinary deadline") {
+        MoonrakerJobAPI job(mock_client);
+        job.cancel_print([]() {}, [](const MoonrakerError&) {});
+        REQUIRE(mock_client.last_send_method() == "printer.print.cancel");
+        CHECK(mock_client.last_send_timeout_ms() == 300000);
+    }
+}

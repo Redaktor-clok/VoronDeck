@@ -1679,10 +1679,10 @@ void FilamentPanel::op_failed(FilamentOp op) {
 // through one entry point is what keeps the timeout handler from silently
 // diverging per path — it used to be an inlined capture-nothing lambda copied
 // eight times, and none of the copies cleared any of the op state.
-void FilamentPanel::begin_operation_guard() {
+void FilamentPanel::begin_operation_guard(uint32_t timeout_ms) {
     // Capturing `this` is safe: operation_guard_ is a member and ~OperationTimeoutGuard
     // cancels the timer, so the callback cannot outlive the panel.
-    operation_guard_.begin(kOperationTimeoutMs, [this] { handle_operation_timeout(); });
+    operation_guard_.begin(timeout_ms, [this] { handle_operation_timeout(); });
 }
 
 // Runs on the main thread from the guard's one-shot timer. OperationTimeoutGuard
@@ -2846,7 +2846,10 @@ helix::ui::FilamentOpSurface FilamentPanel::op_surface(FilamentOp op) {
     }
 
     surface.on_begin = [this, op](const helix::ui::FilamentOpPlan& plan) {
-        begin_operation_guard();
+        // Backend loads and unloads can include homing and heating.
+        begin_operation_guard(plan.tier == helix::ui::FilamentTier::AmsBackend
+                                  ? IMoonrakerAPI::kAmsOperationTimeoutMs
+                                  : kOperationTimeoutMs);
         // backend_op_active_ gates ams_action_observer_ so it completes ONLY
         // backend ops; a macro or fallback finishes on its own reply instead,
         // and letting the observer claim those would end the guard on an

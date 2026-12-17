@@ -18,7 +18,7 @@ struct BlitTarget {
     uint32_t stride = 0; ///< Bytes per row.
     int w = 0;
     int h = 0;
-    int bpp = 0; ///< 16 (RGB565) or 32 (BGRA).
+    int bpp = 0; ///< 16 (RGB565), 24 (BGR), or 32 (BGRA).
 };
 
 enum class BlitStatus {
@@ -40,7 +40,7 @@ struct BlitResult {
     int32_t h = 0;
 };
 
-/// Bytes per pixel of @p fmt: 4, 2, or 0 when the format is unknown.
+/// Bytes per pixel of @p fmt: 4, 3, 2, or 0 when the format is unknown.
 int remote_frame_src_bpp(RemoteScreenPixelFormat fmt);
 
 /// Expand one little-endian RGB565 pixel to 8-bit channels, replicating the high
