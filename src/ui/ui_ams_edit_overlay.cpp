@@ -1491,32 +1491,32 @@ bool AmsEditOverlay::commit_lane_settings() {
     }
     AmsBackend* backend = AmsState::instance().get_backend();
     if (!backend) {
-        // The lane went with its backend; there is nothing left to write to.
-        spdlog::warn("[AmsEditOverlay] No backend for slot {}; lane settings not written",
-                     slot_index_);
+        spdlog::warn("[AmsEditOverlay] No backend for slot {}, skipping settings", slot_index_);
         return true;
     }
-    bool all_written = true;
+    bool saved = true;
     if (lane_working_.tool >= 0 && lane_working_.tool != lane_original_.tool) {
         if (!changer_tools_.empty() &&
             !dropdown_index(changer_tools(backend->get_system_info()), lane_working_.tool)) {
             ToastManager::instance().show(ToastSeverity::ERROR, lv_tr("Couldn't assign the tool"));
             return false;
         }
-        if (lane_settings::commit_assigned_tool(*backend, slot_index_, lane_working_.tool)) {
+        saved = lane_settings::commit_assigned_tool(*backend, slot_index_, lane_working_.tool);
+        if (saved) {
             lane_original_.tool = lane_working_.tool;
-        } else {
-            all_written = false;
+            if (!changer_tools_.empty()) {
+                working_info_.mapped_tool = -1; // A simultaneous spool edit must not remap again.
+            }
         }
     }
     if (lane_working_.backup != lane_original_.backup) {
         if (lane_settings::commit_backup(*backend, slot_index_, lane_working_.backup)) {
             lane_original_.backup = lane_working_.backup;
         } else {
-            all_written = false;
+            saved = false;
         }
     }
-    return all_written;
+    return saved;
 }
 
 // ============================================================================
