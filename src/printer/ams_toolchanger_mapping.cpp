@@ -92,7 +92,13 @@ AmsError AmsBackendToolChanger::can_set_tool_mapping_locked(int tool_number, int
         return AmsErrorHelper::busy("refreshing tool mapping");
     }
     const int tool_count = static_cast<int>(tool_names_.size());
-    if (tool_number < 0 || tool_number >= tool_count) {
+    // Keep vacant numbers in the normal range assignable. A changer with gaps
+    // can also report a higher T number. Only accept those it actually maps.
+    const auto& map = system_info_.tool_to_slot_map;
+    if (tool_number < 0 ||
+        (tool_number >= tool_count &&
+         (tool_number >= kSpareToolNumberBase || tool_number >= static_cast<int>(map.size()) ||
+          map[tool_number] < 0))) {
         return AmsErrorHelper::tool_out_of_range(tool_number);
     }
     if (slot_index < 0 || slot_index >= tool_count) {

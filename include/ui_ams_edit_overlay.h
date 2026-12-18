@@ -18,6 +18,7 @@
 #include "static_panel_registry.h"
 #include "subject_managed_panel.h"
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <memory>
@@ -320,6 +321,32 @@ class AmsEditOverlay : public OverlayBase {
     /// The backup dropdown's slots after "None" (lane_settings::backup_candidates()).
     std::vector<int> backup_candidates_;
     int lane_tool_count_ = 0;
+    /// Keep the actual T numbers behind the rows until Save, even if the routing changes.
+    std::vector<int> changer_tools_;
+    static std::vector<int> changer_tools(const AmsSystemInfo& info) {
+        std::vector<int> tools;
+        if (info.type != AmsType::TOOL_CHANGER) {
+            return tools;
+        }
+        const auto& map = info.tool_to_slot_map;
+        // Only a complete listing distinguishes a gap from a temporarily vacant number.
+        const bool complete =
+            std::count_if(map.begin(), map.end(), [](int s) { return s >= 0; }) == info.total_slots;
+        for (int t = 0; t < std::max(info.total_slots, static_cast<int>(map.size())); ++t) {
+            if ((!complete && t < info.total_slots) || map[t] >= 0) {
+                tools.push_back(t);
+            }
+        }
+        return tools;
+    }
+    // Both dropdowns put None before the actual candidates.
+    static int dropdown_index(const std::vector<int>& choices, int value) {
+        const auto it = std::find(choices.begin(), choices.end(), value);
+        return it == choices.end() ? 0 : 1 + static_cast<int>(it - choices.begin());
+    }
+    static int dropdown_value(const std::vector<int>& choices, int index) {
+        return index > 0 && index <= static_cast<int>(choices.size()) ? choices[index - 1] : -1;
+    }
     /// On open: read the lane's settings from the backend and decide which rows show.
     void load_lane_settings();
     /// Fill both dropdowns from the staged settings.

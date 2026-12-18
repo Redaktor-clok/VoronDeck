@@ -5,20 +5,13 @@
  * @file test_ams_tool_map_symmetry_backends.cpp
  * @brief Every backend must state its tool map the same both ways.
  *
- * QIDI Box, CFS, ToolChanger and Mock each publish the mapping twice:
+ * The toolchanger and mock publish the mapping twice:
  *
  *   - SlotInfo::mapped_tool           (slot -> tool) — the AMS panel's lane badge
  *   - AmsSystemInfo::tool_to_slot_map (tool -> slot) — helix::ui::resolve_op_button_slot,
  *     which picks the lane the filament panel's Load/Unload/Purge buttons act on
  *
- * QIDI shipped the reverse direction alone. CFS shipped the mirror image: it
- * parsed `box.map` into tool_to_slot_map and then stamped `mapped_tool =
- * global_index` unconditionally on every slot, so after a BOX_MODIFY_TN remap
- * the op buttons were right and the badge was wrong. ToolChanger's
- * set_tool_mapping() and reset_tool_mappings() wrote the forward map only. The
- * mock wrote mapped_tool straight onto its registry entries in three places and
- * left the registry's forward map empty, so any test built on those modes was
- * asserting against a state no real backend can produce.
+ * The panel badge and operation buttons must agree after each remap.
  *
  * ToolChanger carries an extra rule these tests also pin: a tool NUMBER and a
  * slot INDEX are deliberately not interchangeable there. change_tool() takes a
@@ -26,10 +19,6 @@
  * bypass ASSIGN_TOOL remapping — a tap on lane 2 mounts lane 2's toolhead — while
  * `toolchanger.tool_number` reports the ASSIGNED number of whatever is on the
  * carriage. Anything crossing between the two must go through the map.
- *
- * ACE is the control case: it has no per-slot tool mapping at all (one extruder
- * fed by any lane, set_tool_mapping NOT_SUPPORTED), so the right answer there is
- * "no map", and the resolver's current_slot fallback is what makes that correct.
  */
 
 #include "ui_update_queue.h"
@@ -416,22 +405,6 @@ TEST_CASE("Mock apply_user_edit does not change slot status", "[ams][mock]") {
     CHECK(backend.get_slot_info(1).status == helix::SlotStatus::AVAILABLE);
 }
 
-// =====================================================================
-// QIDI Box — value_t<N> remap must publish both directions
-// =====================================================================
-
-// =====================================================================
-// ACE — no per-slot tool mapping exists, and that is the correct answer
-// =====================================================================
-
-namespace {
-
-// Distinct from AmsBackendAceTestHelper in test_ams_backend_ace.cpp — same
-// idiom (subclass to reach the protected REST parse hooks), different name so
-// the two translation units don't collide.
-
-} // namespace
-
 namespace {
 // Model ASSIGN_TOOL's deletion by the physical tool's old number. Every target
 // must be vacant before writing, otherwise Klipper's next deletion loses a head.
@@ -509,6 +482,21 @@ TEST_CASE_METHOD(LVGLTestFixture,
     REQUIRE(listed.set_tool_mapping(0, 1).success());
     REQUIRE(listed.captured.size() == 1);
     CHECK(listed.captured[0].find("N=1001\n") != std::string::npos);
+}
+
+TEST_CASE_METHOD(LVGLTestFixture, "ToolChanger preserves gaps when swapping reported tools",
+                 "[ams][toolchanger][tool_map][toolchanger-swap]") {
+    ToolChangerMapProbe backend(3);
+    backend.feed(
+        {{"toolchanger", {{"tool_names", {"T0", "T1", "T2"}}, {"tool_numbers", {0, 2, 3}}}}});
+    REQUIRE(backend.get_tool_mapping() == std::vector<int>{0, -1, 1, 2});
+    CHECK_FALSE(backend.set_tool_mapping(4, 0).success());
+    REQUIRE(backend.set_tool_mapping(3, 0).success());
+    REQUIRE(backend.captured.size() == 1);
+    auto routed = replay_assignments(backend.captured, {0, 2, 3});
+    CHECK(routed == std::map<int, int>{{0, 2}, {2, 1}, {3, 0}});
+    CHECK(backend.get_tool_mapping() == std::vector<int>{2, -1, 1, 0});
+    require_symmetric(backend.get_system_info());
 }
 
 TEST_CASE_METHOD(LVGLTestFixture,

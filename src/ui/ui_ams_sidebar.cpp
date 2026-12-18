@@ -1550,11 +1550,10 @@ helix::ui::FilamentActionSet AmsOperationSidebar::read_filament_actions() const 
         AmsState::instance().get_backend(), printer_state_, info.get()));
 }
 
-helix::ui::MachineOpGating AmsOperationSidebar::read_machine_op_gating() const {
-    AmsBackend* backend = AmsState::instance().get_backend();
-    return helix::ui::compute_machine_op_gating(
-        helix::ui::print_blocks_filament_op(printer_state_.print_state().get_print_lifecycle(),
-                                            backend && backend->filament_ops_self_home()),
+MachineOpGating read_machine_op_gating(const AmsBackend* backend, const PrinterState& printer) {
+    return compute_machine_op_gating(
+        print_blocks_filament_op(printer.print_state().get_print_lifecycle(),
+                                 backend && backend->filament_ops_self_home()),
         /*reset_moves_filament=*/backend && backend->reset_moves_filament());
 }
 
@@ -1583,11 +1582,10 @@ void AmsOperationSidebar::refresh_button_gating() {
     }
     lv_subject_set_int(&s_action_reason_shown, reason.empty() ? 0 : 1);
 
-    const auto machine = read_machine_op_gating();
+    AmsBackend* backend = AmsState::instance().get_backend();
+    const auto machine = read_machine_op_gating(backend, printer_state_);
     lv_subject_set_int(&s_reset_disabled, machine.reset_disabled ? 1 : 0);
     lv_subject_set_int(&s_check_gates_disabled, machine.check_gates_disabled ? 1 : 0);
-
-    AmsBackend* backend = AmsState::instance().get_backend();
     lv_subject_set_int(&s_supports_reset, backend && backend->supports_reset() ? 1 : 0);
 
     // Cancel stands in for the action buttons while an operation runs that the
@@ -1821,7 +1819,7 @@ void AmsOperationSidebar::handle_reset() {
     // land in the window between a print starting and the subject settling. No
     // backend's reset() asks check_preconditions() for the print term, so
     // nothing downstream would refuse this.
-    if (read_machine_op_gating().reset_disabled) {
+    if (read_machine_op_gating(backend, printer_state_).reset_disabled) {
         spdlog::info("[AmsSidebar] Reset refused — a print owns the toolhead and this "
                      "backend's reset moves filament");
         NOTIFY_WARNING(lv_tr("Pause the print first, then load, unload, or change filament"));
@@ -1854,7 +1852,7 @@ void AmsOperationSidebar::handle_check_gates() {
     // check_all_gates() checks only that the backend is running, so this is the
     // only place a mid-print tap can be stopped. Probing a gate parks the
     // toolhead and unloads/reloads each lane to test its sensor.
-    if (read_machine_op_gating().check_gates_disabled) {
+    if (read_machine_op_gating(backend, printer_state_).check_gates_disabled) {
         spdlog::info("[AmsSidebar] Check slots refused — a print owns the toolhead");
         NOTIFY_WARNING(lv_tr("Pause the print first, then load, unload, or change filament"));
         return;

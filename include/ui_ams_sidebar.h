@@ -45,6 +45,10 @@ namespace helix::ui {
  */
 std::string preheat_status_text(bool step_list_shows_temp, int current_c, int target_c);
 
+/// Recheck the print at click time. Neither reset() nor check_all_gates() checks it.
+[[nodiscard]] MachineOpGating read_machine_op_gating(const AmsBackend* backend,
+                                                     const PrinterState& printer);
+
 /**
  * @brief Shared AMS sidebar component for operation status and controls
  *
@@ -398,11 +402,6 @@ class AmsOperationSidebar {
         bool backend_self_homes = false;
     };
     [[nodiscard]] OpInputs read_op_inputs() const;
-
-    // The Reset / Check-slots half, likewise re-read by handle_reset() and
-    // handle_check_gates(). Neither backend call asks check_preconditions() for
-    // the print term, so these two reads are the only guard on those paths.
-    [[nodiscard]] helix::ui::MachineOpGating read_machine_op_gating() const;
 
     // Observers feeding refresh_button_gating(). ams_action / current_slot are
     // already watched above; these two are the terms the sidebar never had.

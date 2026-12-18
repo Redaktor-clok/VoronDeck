@@ -4,6 +4,7 @@
 #include "ui_ams_selector_menu.h"
 
 #include "ui_ams_recover_state_modal.h"
+#include "ui_ams_sidebar.h"
 #include "ui_callback_helpers.h"
 #include "ui_error_reporting.h"
 #include "ui_modal.h"
@@ -11,6 +12,7 @@
 #include "ams_backend.h"
 #include "ams_state.h"
 #include "ams_types.h"
+#include "app_globals.h"
 #include "ui/ui_widget_helpers.h"
 
 #include <spdlog/spdlog.h>
@@ -285,6 +287,13 @@ void ams_dispatch_selector_action(AmsSelectorMenu::SelectorAction a) {
     if (!backend) {
         NOTIFY_WARNING(lv_tr("Multi-Filament System not available"));
         return;
+    }
+    if (a == SA::HOME || a == SA::CHECK_SLOTS) {
+        const auto gating = read_machine_op_gating(backend, get_printer_state());
+        if (a == SA::HOME ? gating.reset_disabled : gating.check_gates_disabled) {
+            NOTIFY_WARNING(lv_tr("Filament controls are unavailable while printing."));
+            return;
+        }
     }
     AmsError err{};
     // Feedback for these quick selector commands flows through the AMS status

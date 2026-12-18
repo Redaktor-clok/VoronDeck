@@ -3,26 +3,13 @@
 
 /**
  * @file test_ams_device_ops_bypass_guard.cpp
- * @brief The Device Operations bypass switch runs the shared toggle policy.
- *
- * Run with: ./build/bin/helix-tests "[ams][bypass-device-ops]"
- *
- * Three surfaces flip bypass: the AMS sidebar toggle, the home Bypass tile, and
- * the switch on this overlay. The first two delegate to BypassToggleController;
- * this one called enable_bypass()/disable_bypass() straight from its event
- * handler, so it had neither the print guard nor the unload-first chain. On a
- * backend with no filament-loaded refusal of its own (AD5X IFS) that meant a tap
- * mid-print reached the firmware, and on every backend it meant enabling bypass
- * with a lane loaded stranded that filament behind the external feed.
- *
- * Each case sends LV_EVENT_VALUE_CHANGED at the switch rather than clicking it:
- * that is what a tap produces once lv_switch has already flipped its own CHECKED
- * state, and it is also what `helix-screen ctl click` produces — ctl reaches the
- * handler even on a disabled widget, so the handler-side guard has to hold on
- * its own, not just the binding.
+ * @brief Verify the print guards on Device Operations and the selector menu.
+ * Direct events also reach disabled controls, as can a tap racing a state change.
+ * The bypass switch must use the shared unload-first chain.
  */
 
 #include "ui_ams_device_operations_overlay.h"
+#include "ui_ams_selector_menu.h"
 #include "ui_nav_manager.h"
 #include "ui_update_queue.h"
 #include "ui_utils.h"
@@ -69,6 +56,15 @@ namespace {
 class GatedBackendMock : public helix::test::ChainingMockBackend {
   public:
     explicit GatedBackendMock(int slot_count) : ChainingMockBackend(slot_count) {}
+    int motion_calls = 0;
+    AmsError reset() override {
+        ++motion_calls;
+        return AmsErrorHelper::success();
+    }
+    AmsError check_all_gates() override {
+        ++motion_calls;
+        return AmsErrorHelper::success();
+    }
 
     ~GatedBackendMock() override {
         // The wrapper below captures this object; nothing may still be parked
@@ -256,6 +252,26 @@ class DeviceOpsBypassFixture : public LVGLUITestFixture {
 };
 
 } // namespace
+
+TEST_CASE_METHOD(DeviceOpsBypassFixture, "Home and gate checks recheck the job on each tap",
+                 "[ui_integration][ams][print_guard]") {
+    show_and_find_toggle();
+    auto* home = lv_obj_find_by_name(get_ams_device_operations_overlay().get_root(), "btn_home");
+    REQUIRE(home != nullptr);
+    auto tap_all = [&] {
+        lv_obj_send_event(home, LV_EVENT_CLICKED, nullptr);
+        helix::ui::ams_dispatch_selector_action(helix::ui::AmsSelectorMenu::SelectorAction::HOME);
+        helix::ui::ams_dispatch_selector_action(
+            helix::ui::AmsSelectorMenu::SelectorAction::CHECK_SLOTS);
+    };
+    set_printing();
+    tap_all();
+    CHECK(backend->motion_calls == 0);
+    helix::test::set_wire_state(state(), PrintJobState::PAUSED);
+    settle();
+    tap_all();
+    CHECK(backend->motion_calls == 3);
+}
 
 TEST_CASE_METHOD(DeviceOpsBypassFixture, "Device Operations bypass switch dims while printing",
                  "[ui_integration][ams][bypass-device-ops]") {

@@ -10,6 +10,7 @@
 
 #include "ui_ams_device_section_detail_overlay.h"
 #include "ui_ams_recover_state_modal.h"
+#include "ui_ams_sidebar.h"
 #include "ui_callback_helpers.h"
 #include "ui_error_reporting.h"
 #include "ui_modal.h"
@@ -20,6 +21,7 @@
 #include "ams_bypass_policy.h"
 #include "ams_state.h"
 #include "ams_types.h"
+#include "app_globals.h"
 #include "lvgl.h"
 #include "observer_factory.h"
 #include "settings_manager.h"
@@ -103,6 +105,10 @@ void AmsDeviceOperationsOverlay::register_callbacks() {
              AmsBackend* backend = AmsState::instance().get_backend();
              if (!backend) {
                  NOTIFY_WARNING("{}", lv_tr("No Multi-Filament System connected"));
+                 return;
+             }
+             if (read_machine_op_gating(backend, get_printer_state()).reset_disabled) {
+                 NOTIFY_WARNING(lv_tr("Filament controls are unavailable while printing."));
                  return;
              }
              AmsError result = backend->reset();

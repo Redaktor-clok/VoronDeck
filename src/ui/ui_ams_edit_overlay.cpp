@@ -1405,21 +1405,19 @@ bool AmsEditOverlay::save_is_disabled(int view, bool save_in_flight, bool dirty)
     return (view == kViewEditor) ? !dirty : false;
 }
 
-// ============================================================================
 // Lane settings: Assigned Tool and Endless Spool backup
-// ============================================================================
 
 void AmsEditOverlay::load_lane_settings() {
     lane_original_ = {};
     backup_candidates_.clear();
+    changer_tools_.clear();
     lane_tool_count_ = 0;
     AmsBackend* backend = slot_index_ >= 0 ? AmsState::instance().get_backend() : nullptr;
-    bool tool_row = false;
-    bool backup_row = false;
-    bool backup_editable = false;
+    bool tool_row = false, backup_row = false, backup_editable = false;
     if (backend) {
         const AmsSystemInfo info = backend->get_system_info();
-        lane_tool_count_ = info.total_slots;
+        changer_tools_ = changer_tools(info);
+        lane_tool_count_ = changer_tools_.empty() ? info.total_slots : 0;
         backup_candidates_ = lane_settings::backup_candidates(info.present_slots(), slot_index_);
         tool_row = lane_settings::show_tool_row(backend);
         if (tool_row) {
@@ -1444,9 +1442,14 @@ void AmsEditOverlay::load_lane_settings() {
 
 void AmsEditOverlay::populate_lane_dropdowns() {
     if (lv_obj_t* dd = find_widget("tool_dropdown")) {
-        lv_dropdown_set_options(dd, lane_settings::tool_options(lane_tool_count_).c_str());
-        // None=0, T0=1, T1=2...
-        lv_dropdown_set_selected(dd, static_cast<uint32_t>(lane_working_.tool + 1));
+        auto options = lane_settings::tool_options(lane_tool_count_);
+        for (int tool : changer_tools_) {
+            options += "\n" + tool_label(tool);
+        }
+        lv_dropdown_set_options(dd, options.c_str());
+        lv_dropdown_set_selected(dd, changer_tools_.empty()
+                                         ? lane_working_.tool + 1
+                                         : dropdown_index(changer_tools_, lane_working_.tool));
     }
     if (lv_obj_t* dd = find_widget("backup_dropdown")) {
         AmsBackend* backend = AmsState::instance().get_backend();
@@ -1455,25 +1458,17 @@ void AmsEditOverlay::populate_lane_dropdowns() {
                                               backup_candidates_, slot_index_,
                                               lane_settings::eligibility_of(backend))
                     .c_str());
-        // None=0, then each candidate in order.
-        const auto it =
-            std::find(backup_candidates_.begin(), backup_candidates_.end(), lane_working_.backup);
-        const int selected = it == backup_candidates_.end()
-                                 ? 0
-                                 : 1 + static_cast<int>(it - backup_candidates_.begin());
-        lv_dropdown_set_selected(dd, static_cast<uint32_t>(selected));
+        lv_dropdown_set_selected(dd, dropdown_index(backup_candidates_, lane_working_.backup));
     }
 }
 
 void AmsEditOverlay::handle_tool_selected(int index) {
-    lane_working_.tool = index - 1;
+    lane_working_.tool = changer_tools_.empty() ? index - 1 : dropdown_value(changer_tools_, index);
     update_sync_button_state();
 }
 
 void AmsEditOverlay::handle_backup_selected(int index) {
-    const int backup = index > 0 && index <= static_cast<int>(backup_candidates_.size())
-                           ? backup_candidates_[static_cast<size_t>(index - 1)]
-                           : -1;
+    const int backup = dropdown_value(backup_candidates_, index);
     AmsBackend* backend = AmsState::instance().get_backend();
     if (backend && lane_settings::backup_refused(slot_index_, backup,
                                                  lane_settings::eligibility_of(backend))) {
@@ -1503,6 +1498,11 @@ bool AmsEditOverlay::commit_lane_settings() {
     }
     bool all_written = true;
     if (lane_working_.tool >= 0 && lane_working_.tool != lane_original_.tool) {
+        if (!changer_tools_.empty() &&
+            !dropdown_index(changer_tools(backend->get_system_info()), lane_working_.tool)) {
+            ToastManager::instance().show(ToastSeverity::ERROR, lv_tr("Couldn't assign the tool"));
+            return false;
+        }
         if (lane_settings::commit_assigned_tool(*backend, slot_index_, lane_working_.tool)) {
             lane_original_.tool = lane_working_.tool;
         } else {
