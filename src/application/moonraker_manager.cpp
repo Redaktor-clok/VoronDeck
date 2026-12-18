@@ -219,7 +219,25 @@ void MoonrakerManager::shutdown() {
     spdlog::info("[MoonrakerManager] Shutdown complete");
 }
 
-int MoonrakerManager::connect(const std::string& websocket_url, const std::string& http_base_url) {
+bool MoonrakerManager::ConnectionTest::handle_test_event(bool connected) {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (phase == Phase::Session)
+            return false;
+        if (phase == Phase::Rejected)
+            return true;
+        if (connected)
+            phase = Phase::Open;
+        else if (phase == Phase::Open)
+            phase = Phase::Dropped;
+    }
+    // The step's lifetime token guards the deferred UI work. Never call it under lock.
+    report(connected);
+    return true;
+}
+
+int MoonrakerManager::connect(const std::string& websocket_url, const std::string& http_base_url,
+                              helix::SharedCallback<void(bool)> wizard_test) {
     if (!m_initialized || !m_client) {
         spdlog::error("[MoonrakerManager] Cannot connect - not initialized");
         return -1;
@@ -227,8 +245,8 @@ int MoonrakerManager::connect(const std::string& websocket_url, const std::strin
 
     spdlog::info("[MoonrakerManager] Connecting to {} ...", websocket_url);
 
-    // Set HTTP base URL for API
-    if (m_api) {
+    // A test commits its HTTP address only after the WebSocket opens.
+    if (m_api && !wizard_test) {
         std::string effective_http_base = http_base_url;
 #ifdef HELIX_ENABLE_MOCKS
         // Under --test the configured host is a real printer address the mock
@@ -243,42 +261,77 @@ int MoonrakerManager::connect(const std::string& websocket_url, const std::strin
         m_api->set_http_base_url(effective_http_base);
     }
 
-    // Connect client - on_connected triggers printer discovery which subscribes to status updates
-    // CRITICAL: Without discover_printer(), we never call printer.objects.subscribe,
-    // so we never receive notify_status_update messages (print_stats, temperatures, etc.)
     IMoonrakerClient* client = m_client.get();
     MoonrakerAPI* api = m_api.get();
-    // Raw pointers remain valid because shutdown() destroys client first,
-    // waiting for in-flight callbacks before destroying api.
-    // The alive flag provides early-out for callbacks queued during shutdown (#435, #628).
+    // shutdown() drains client callbacks before destroying the API (#435, #628).
     auto alive = m_alive;
-    return m_client->connect(
+    // Install both routes once. Do not rewrite an in-flight WebSocket callback.
+    m_connection_test.reset();
+    if (wizard_test) {
+        m_connection_test = std::make_shared<ConnectionTest>();
+        m_connection_test->url = websocket_url;
+        m_connection_test->report = std::move(wizard_test);
+    }
+    auto test = m_connection_test;
+    const int result = m_client->connect(
         websocket_url.c_str(),
-        [client, api, alive]() {
-            if (!alive->load())
+        [client, api, alive, test]() {
+            if (!alive->load() || (test && test->handle_test_event(true)))
                 return;
-            // Connection established - start printer discovery
-            // This queries printer capabilities and subscribes to status updates
+            // Discovery subscribes to printer.objects and restores status updates.
             spdlog::info("[MoonrakerManager] Connected, starting printer discovery...");
             client->discover_printer([api, alive]() {
                 if (!alive->load())
                     return;
                 spdlog::info("[MoonrakerManager] Printer discovery complete");
-
-                // Clean up any stale .helix_temp files from previous sessions
-                // (These are temp files created when modifying G-code for prints)
                 helix::cleanup_stale_helix_temp_files(api);
-
-                // Safety limits + build volume now fetched in
-                // PrinterSession::setup_discovery_callbacks() on_discovery_complete,
-                // so all discovery paths (startup + post-wizard) share one call.
             });
         },
-        [alive]() {
-            if (!alive->load())
-                return;
-            // Disconnected - state changes are handled via notification queue
+        [alive, test]() {
+            if (alive->load() && test)
+                test->handle_test_event(false);
         });
+    if (test && result == 0) {
+        std::lock_guard<std::mutex> lock(test->mutex);
+        if (test->phase != ConnectionTest::Phase::Session)
+            m_client->set_auto_reconnect(false);
+    }
+    return result;
+}
+
+bool MoonrakerManager::finish_connection_test(const std::string& active_url) {
+    if (!m_initialized || !m_client)
+        return false;
+    auto test = m_connection_test;
+    if (!test)
+        return m_client->get_connection_state() == ConnectionState::CONNECTED;
+
+    using Phase = ConnectionTest::Phase;
+    std::unique_lock<std::mutex> lock(test->mutex);
+    if (test->phase == Phase::Session || test->phase == Phase::Rejected)
+        return false;
+    if (test->url != active_url || m_client->get_last_url() != active_url ||
+        (test->phase == Phase::Waiting &&
+         m_client->get_connection_state() != ConnectionState::CONNECTED)) {
+        test->phase = Phase::Rejected;
+        return false;
+    }
+
+    // on_ws_open publishes CONNECTED before dispatching its callback. Only
+    // discover here when the test already consumed that callback under this lock.
+    const bool test_handled_open = test->phase == Phase::Open;
+    test->phase = Phase::Session;
+    lock.unlock();
+    m_client->set_auto_reconnect(true);
+    const auto state = m_client->get_connection_state();
+    if (state == ConnectionState::CONNECTED)
+        return test_handled_open;
+    // Re-arming libhv does not restart a dropped test socket. A fast redial
+    // can finish before force_reconnect returns, so never discover again here.
+    if (state == ConnectionState::DISCONNECTED || state == ConnectionState::FAILED ||
+        state == ConnectionState::RECONNECTING)
+        m_client->force_reconnect();
+    return false;
 }
 
 void MoonrakerManager::process_notifications() {

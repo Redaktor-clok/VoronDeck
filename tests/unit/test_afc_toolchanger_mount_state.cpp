@@ -284,12 +284,19 @@ TEST_CASE("AFC toolchanger: falls back to Klipper toolchanger when on_shuttle is
     afc.discover(fixture["object_list"]);
     afc.feed_until_settled(legacy);
 
+    // The target tool can arrive before it is on the carriage.
+    afc.feed({{"toolchanger", {{"status", "changing"}, {"tool_number", 0}}}});
+    CHECK(afc.get_system_info().current_slot == -1);
+    afc.feed({{"toolchanger", {{"tool_number", 0}}}});
+    CHECK(afc.get_system_info().current_slot == -1);
+
     // Klipper says T0 is on the carriage. With no AFC signal, its tool→slot map
     // decides: AFC maps T0 to the `extruder5` lane, global slot 5 — rendered as
     // "Slot 6". Note this is a DIFFERENT answer than the AFC-native path gives
     // for "T0", because Klipper's tool T0 is `extruder` while AFC's map T0 is
     // the extruder5 lane. Two numbering systems, same spelling (#1229).
     nlohmann::json mounted = legacy;
+    mounted["toolchanger"]["status"] = "ready";
     mounted["toolchanger"]["tool_number"] = 0;
     mounted["toolchanger"]["tool"] = "tool T0";
     afc.feed(mounted);

@@ -1675,10 +1675,7 @@ void FilamentPanel::op_failed(FilamentOp op) {
     set_op_state(op, 0);      // back to idle; the error/timeout toast still fires
 }
 
-// Every filament operation arms the guard the same way. Routing all callsites
-// through one entry point is what keeps the timeout handler from silently
-// diverging per path — it used to be an inlined capture-nothing lambda copied
-// eight times, and none of the copies cleared any of the op state.
+// All paths share timeout cleanup, even when their deadlines differ.
 void FilamentPanel::begin_operation_guard(uint32_t timeout_ms) {
     // Capturing `this` is safe: operation_guard_ is a member and ~OperationTimeoutGuard
     // cancels the timer, so the callback cannot outlive the panel.
@@ -2846,15 +2843,11 @@ helix::ui::FilamentOpSurface FilamentPanel::op_surface(FilamentOp op) {
     }
 
     surface.on_begin = [this, op](const helix::ui::FilamentOpPlan& plan) {
-        // Backend loads and unloads can include homing and heating.
-        begin_operation_guard(plan.tier == helix::ui::FilamentTier::AmsBackend
-                                  ? IMoonrakerAPI::kAmsOperationTimeoutMs
-                                  : kOperationTimeoutMs);
-        // backend_op_active_ gates ams_action_observer_ so it completes ONLY
-        // backend ops; a macro or fallback finishes on its own reply instead,
-        // and letting the observer claim those would end the guard on an
-        // unrelated AmsAction edge.
+        // Only backend operations wait for AMS completion, including homing and heating.
+        // Macros and fallbacks finish on their own replies.
         backend_op_active_ = plan.tier == helix::ui::FilamentTier::AmsBackend;
+        begin_operation_guard(backend_op_active_ ? IMoonrakerAPI::kAmsOperationTimeoutMs
+                                                 : kOperationTimeoutMs);
         op_in_flight_ = op;
         op_started(op); // on-button spinner replaces the start toast
     };

@@ -10,11 +10,13 @@
 #include "../test_helpers/filament_accounting_cases.h"
 #include "../test_helpers/gcode_error_router_test_access.h"
 #include "../test_helpers/print_control_buttons_test_access.h"
+#include "../test_helpers/recovery_modal_presenter_test_access.h"
 #include "../ui_test_utils.h"
 #include "action_prompt_manager.h"
 #include "ams_backend_happy_hare.h"
 #include "ams_state.h"
 #include "ams_types.h"
+#include "app_globals.h"
 #include "buffer_reading.h"
 #include "config.h"
 #include "filament_mapper.h"
@@ -152,9 +154,9 @@ class AmsBackendHappyHareTestHelper : public AmsBackendHappyHare {
             unit.slots.push_back(slot);
         }
 
-        unit.topology =
-            HappyHareTestAccess::is_type_b(*this) ? PathTopology::HUB : PathTopology::LINEAR;
-        unit.has_encoder = !HappyHareTestAccess::is_type_b(*this);
+        const bool type_b = HappyHareTestAccess::is_type_b(*this);
+        unit.topology = type_b ? PathTopology::HUB : PathTopology::LINEAR;
+        unit.has_encoder = !type_b;
 
         system_info_.units.push_back(unit);
         system_info_.total_slots = count;
@@ -170,17 +172,18 @@ class AmsBackendHappyHareTestHelper : public AmsBackendHappyHare {
         for (int i = 0; i < count; ++i) {
             slot_names.push_back(std::to_string(i));
         }
-        HappyHareTestAccess::slots(*this).initialize("MMU", slot_names);
+        auto& slots = HappyHareTestAccess::slots(*this);
+        slots.initialize("MMU", slot_names);
         // Set status to AVAILABLE to match legacy init
         for (int i = 0; i < count; ++i) {
-            auto* entry = HappyHareTestAccess::slots(*this).get_mut(i);
+            auto* entry = slots.get_mut(i);
             if (entry) {
                 entry->info.status = SlotStatus::AVAILABLE;
                 entry->info.color_rgb = helix::kAmsDefaultSlotColor;
             }
         }
         // Set 1:1 tool map
-        HappyHareTestAccess::slots(*this).set_tool_map(system_info_.tool_to_slot_map);
+        slots.set_tool_map(system_info_.tool_to_slot_map);
     }
 
     /**
@@ -3797,6 +3800,16 @@ TEST_CASE("Happy Hare classify_error: which lines it claims, what it says, how t
         {"a generic Klipper error", nullptr, false, "Error: generic klipper error"},
         {"an ok line", nullptr, false, "ok"},
         {"!! while paused without a fault", nullptr, true, "!! something unrelated"},
+        {"a movement error during a gate pause", paused_gate2, true,
+         "!! Move out of range: 0.000 400.000 10.000"},
+        {"a homing refusal during a gate pause", paused_gate2, true, "!! Must home axis first"},
+        {"a different gate with a shared digit",
+         J{{"print_state", "pause_locked"}, {"reason_for_pause", "Gate 23 is empty!"}}, true,
+         "!! Gate 2"},
+        {"a matching pause reason", paused_gate2, true, "!! Gate 2 is empty!", true,
+         "Gate 2 is empty!"},
+        {"another MMU message with its own cause", paused_gate2, true,
+         "!! MMU issue detected. Gate 1 jammed", true, "MMU issue detected. Gate 1 jammed"},
         {"a stale reason while not paused",
          J{{"action", "Idle"},
            {"print_state", "pause_locked"},
@@ -3906,6 +3919,47 @@ TEST_CASE("Happy Hare classify_error: which lines it claims, what it says, how t
                     CHECK(a.style.empty());
         }
     }
+}
+
+TEST_CASE_METHOD(LVGLUITestFixture, "Happy Hare pause keeps later Klipper errors visible",
+                 "[ams][happy_hare][error-center][mixed_burst]") {
+    using TA = RecoveryModalPresenterTestAccess;
+    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> hh;
+    hh->initialize_test_gates(4);
+    hh->test_parse_mmu_state(
+        {{"print_state", "pause_locked"},
+         {"reason_for_pause", "Runout detected on gate 2\nEndlessSpool is off"}});
+    get_printer_state().update_from_status(nlohmann::json{{"pause_resume", {{"is_paused", true}}}});
+    REQUIRE(get_printer_state().is_paused());
+    helix::ui::RecoveryModalPresenter presenter(nullptr);
+    helix::GcodeErrorRouter router(nullptr, nullptr, presenter);
+    auto send = [&](const char* line) {
+        GcodeErrorRouterTestAccess::process_line(router, line);
+        helix::ui::UpdateQueue::instance().drain();
+        process_lvgl(40);
+    };
+    send("!! MMU issue detected. Print will be paused\nReason: Runout detected on gate 2\n"
+         "EndlessSpool is off");
+    REQUIRE(presenter.is_visible());
+    REQUIRE(TA::shown_detail(presenter) == "Runout detected on gate 2. EndlessSpool is off");
+    SECTION("same cause stays dismissed while another cause breaks through") {
+        TA::user_dismiss(presenter);
+        process_lvgl(250);
+        REQUIRE_FALSE(presenter.is_visible());
+        send("!! Runout detected");
+        send("!! Runout detected on gate 2. EndlessSpool is off");
+        CHECK_FALSE(presenter.is_visible());
+    }
+    SECTION("different fault while the old dialog is still open") {}
+    send("!! Move out of range: 0.000 400.000 10.000");
+    REQUIRE(presenter.is_visible());
+    CHECK(TA::shown_detail(presenter) == "Move out of range: 0.000 400.000 10.000");
+    REQUIRE_FALSE(TA::active_actions(presenter).empty());
+    CHECK(TA::active_actions(presenter).front().log_tag == "error_classify::resume");
+    send("!! MMU issue detected whilst printer is paused\nReason: Encoder not detecting");
+    CHECK(TA::shown_detail(presenter) == "Encoder not detecting");
+    presenter.dismiss();
+    process_lvgl(250);
 }
 
 TEST_CASE_METHOD(LVGLUITestFixture, "Happy Hare notices leave recovery to the fault line",
@@ -4120,13 +4174,18 @@ class QueryCapturingClient : public MoonrakerClientMock {
     helix::SharedCallback<void(const nlohmann::json&)> answer;
 };
 
+// Keep the query client alive through backend teardown and the final queue drain.
+struct HappyHareQueryFixture {
+    QueryCapturingClient client;
+    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> registered{nullptr, &client};
+    AmsBackendHappyHareTestHelper& helper = *registered;
+};
+
 } // namespace
 
-TEST_CASE("Happy Hare connect asks configfile once and applies it to every reader",
-          "[ams][happy_hare][config]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare connect asks configfile once and applies it to every reader",
+                 "[ams][happy_hare][config]") {
     helper.initialize_test_gates(4);
 
     HappyHareTestAccess::on_started(helper);
@@ -4152,9 +4211,9 @@ TEST_CASE("Happy Hare connect asks configfile once and applies it to every reade
     CHECK(helper.get_topology() == PathTopology::HUB);
     CHECK(helper.get_dryer_info().supported);
     CHECK(helper.get_dryer_info().max_temp_c == Catch::Approx(65.0f));
-    CHECK(HappyHareTestAccess::config_defaults(helper).gear_from_buffer_speed ==
-          Catch::Approx(175.0f));
-    CHECK(HappyHareTestAccess::config_defaults(helper).loaded);
+    const auto& defaults = HappyHareTestAccess::config_defaults(helper);
+    CHECK(defaults.gear_from_buffer_speed == Catch::Approx(175.0f));
+    CHECK(defaults.loaded);
 }
 
 // Golden sequence: one full printer.mmu frame, then the deltas a Happy Hare box
@@ -4190,11 +4249,7 @@ struct HappyHareGoldenFixture : public LVGLUITestFixture {
     std::string feed(const nlohmann::json& mmu) {
         events.clear();
         toasts.clear();
-        nlohmann::json params;
-        params["mmu"] = mmu;
-        nlohmann::json notification;
-        notification["params"] = nlohmann::json::array({params, 0.0});
-        HappyHareTestAccess::handle_status_update(backend, notification);
+        backend.feed_mmu_status(mmu);
         helix::ui::UpdateQueue::instance().drain();
         return snapshot();
     }
@@ -4566,11 +4621,9 @@ void feed_params(AmsBackendHappyHareTestHelper& helper, const nlohmann::json& pa
 
 } // namespace
 
-TEST_CASE("Happy Hare v4 reads its tunables from the split config sections",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v4 reads its tunables from the split config sections",
+                 "[ams][happy_hare][hh_v4]") {
     helper.initialize_test_gates(4);
 
     connect_with_fixture(helper, client,
@@ -4593,11 +4646,9 @@ TEST_CASE("Happy Hare v4 reads its tunables from the split config sections",
     CHECK(d.sync_to_extruder == 1);
 }
 
-TEST_CASE("Happy Hare v4 multi-unit reads unit parameters from the first unit's section",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v4 multi-unit reads unit parameters from the first unit's section",
+                 "[ams][happy_hare][hh_v4]") {
     helper.initialize_test_gates(10);
 
     connect_with_fixture(helper, client,
@@ -4611,12 +4662,9 @@ TEST_CASE("Happy Hare v4 multi-unit reads unit parameters from the first unit's 
     CHECK(d.toolhead_ooze_reduction == Catch::Approx(1.5f));
 }
 
-TEST_CASE("Happy Hare v4 takes bypass support from the units, not printer.mmu",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
-
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v4 takes bypass support from the units, not printer.mmu",
+                 "[ams][happy_hare][hh_v4]") {
     SECTION("no unit has a bypass: status first, then config") {
         const auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_single_unit.json");
         helper.test_parse_mmu_state(fx["mmu_status"]);
@@ -4640,11 +4688,9 @@ TEST_CASE("Happy Hare v4 takes bypass support from the units, not printer.mmu",
     }
 }
 
-TEST_CASE("Happy Hare v3 still takes bypass support from printer.mmu.has_bypass",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v3 still takes bypass support from printer.mmu.has_bypass",
+                 "[ams][happy_hare][hh_v4]") {
     // v3.4 mmu_machine: per-unit objects, a has_bypass of its own, no version.
     const nlohmann::json fx = {
         {"configfile_settings", {{"mmu", {{"form_tip_macro", "_MMU_FORM_TIP"}}}}},
@@ -4733,11 +4779,9 @@ TEST_CASE("Happy Hare v4 sensors dict with no gate selected names gates mmu_entr
     CHECK_FALSE(helper.get_gate_sensor(3));
 }
 
-TEST_CASE("Happy Hare MMU_TEST_CONFIG names gear speeds the way each version does",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare MMU_TEST_CONFIG names gear speeds the way each version does",
+                 "[ams][happy_hare][hh_v4]") {
     helper.initialize_test_gates(4);
 
     SECTION("v3") {
@@ -4764,11 +4808,9 @@ TEST_CASE("Happy Hare MMU_TEST_CONFIG names gear speeds the way each version doe
     }
 }
 
-TEST_CASE("Happy Hare v4 reapplies persisted overrides under the v4 names",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v4 reapplies persisted overrides under the v4 names",
+                 "[ams][happy_hare][hh_v4]") {
     helper.initialize_test_gates(4);
     connect_with_fixture(helper, client,
                          helix::test::load_happy_hare_fixture("happy_hare_v4_single_unit.json"));
@@ -4818,12 +4860,9 @@ std::vector<std::string> unit_scoped_commands(AmsBackendHappyHareTestHelper& hel
 
 } // namespace
 
-TEST_CASE("Happy Hare names the unit only where v4 multi-unit requires it",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
-
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare names the unit only where v4 multi-unit requires it",
+                 "[ams][happy_hare][hh_v4]") {
     SECTION("v3 single unit") {
         helper.initialize_test_gates(4);
         helper.set_config_defaults_for_test();
@@ -4959,11 +4998,9 @@ TEST_CASE("Happy Hare v4 shows the selected gate's eSpooler operation",
 
 // Multi-unit from mmu_machine
 
-TEST_CASE("Happy Hare takes each unit's split, name and topology from mmu_machine",
-          "[ams][happy_hare][hh_multi_unit]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare takes each unit's split, name and topology from mmu_machine",
+                 "[ams][happy_hare][hh_multi_unit]") {
     const auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_two_unit.json");
 
     auto check_units = [&] {
@@ -5001,11 +5038,8 @@ TEST_CASE("Happy Hare takes each unit's split, name and topology from mmu_machin
     }
 }
 
-TEST_CASE("Happy Hare single v4 unit is named by its display_name",
-          "[ams][happy_hare][hh_multi_unit]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture, "Happy Hare single v4 unit is named by its display_name",
+                 "[ams][happy_hare][hh_multi_unit]") {
     const auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_single_unit.json");
     connect_with_fixture(helper, client, fx);
     helper.test_parse_mmu_state(fx["mmu_status"]);
@@ -5015,11 +5049,9 @@ TEST_CASE("Happy Hare single v4 unit is named by its display_name",
     CHECK(info.units[0].topology == PathTopology::HUB);
 }
 
-TEST_CASE("Happy Hare reads every unit's enclosure heaters, not only unit 0's",
-          "[ams][happy_hare][hh_multi_unit]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare reads every unit's enclosure heaters, not only unit 0's",
+                 "[ams][happy_hare][hh_multi_unit]") {
     const auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_two_unit.json");
     connect_with_fixture(helper, client, fx);
     helper.test_parse_mmu_state(fx["mmu_status"]);
@@ -5075,11 +5107,9 @@ TEST_CASE("Happy Hare v4 reads clog detection mode from the encoder mode",
     CHECK(helper.get_system_info().encoder_info.detection_mode == 2);
 }
 
-TEST_CASE("Happy Hare v4 writes clog detection mode as the selected unit's encoder mode",
-          "[ams][happy_hare][hh_v4][clog]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v4 writes clog detection mode as the selected unit's encoder mode",
+                 "[ams][happy_hare][hh_v4][clog]") {
     auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_two_unit.json");
     fx["mmu_status"]["unit"] = 0;
     fx["mmu_status"]["gate"] = 2;
@@ -5102,11 +5132,9 @@ TEST_CASE("Happy Hare v4 writes clog detection mode as the selected unit's encod
           std::optional<std::string>("MMU_TEST_CONFIG flowguard_encoder_mode=2 UNIT=0"));
 }
 
-TEST_CASE("Happy Hare clog detection mode command on v3 and a single v4 unit",
-          "[ams][happy_hare][hh_v4][clog]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare clog detection mode command on v3 and a single v4 unit",
+                 "[ams][happy_hare][hh_v4][clog]") {
     helper.initialize_test_gates(4);
     helper.set_config_defaults_for_test();
 
@@ -5156,12 +5184,9 @@ bool action_enabled(const AmsBackendHappyHareTestHelper& helper, const std::stri
 
 } // namespace
 
-TEST_CASE("Happy Hare v4 disables the actions no unit's hardware takes",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
-
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v4 disables the actions no unit's hardware takes",
+                 "[ams][happy_hare][hh_v4]") {
     SECTION("one QIDI unit: hub, no encoder, no buffer, always gripped, no toolhead sensor") {
         const auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_single_unit.json");
         helper.test_parse_mmu_state(fx["mmu_status"]);
@@ -5194,11 +5219,9 @@ TEST_CASE("Happy Hare v4 disables the actions no unit's hardware takes",
     }
 }
 
-TEST_CASE("Happy Hare v4 whole-machine drying sends one MMU_HEATER per heated unit",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v4 whole-machine drying sends one MMU_HEATER per heated unit",
+                 "[ams][happy_hare][hh_v4]") {
     auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_two_unit.json");
     helper.test_parse_mmu_state(fx["mmu_status"]);
 
@@ -5220,11 +5243,9 @@ TEST_CASE("Happy Hare v4 whole-machine drying sends one MMU_HEATER per heated un
     }
 }
 
-TEST_CASE("Happy Hare re-split keeps sensors, the tool map and the hub state",
-          "[ams][happy_hare][hh_multi_unit]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare re-split keeps sensors, the tool map and the hub state",
+                 "[ams][happy_hare][hh_multi_unit]") {
     const auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_two_unit.json");
 
     nlohmann::json params = fx["entry_sensors"];
@@ -5247,11 +5268,9 @@ TEST_CASE("Happy Hare re-split keeps sensors, the tool map and the hub state",
     CHECK(helper.get_slot_info(0).mapped_tool == 9);
 }
 
-TEST_CASE("Happy Hare v3 connect keeps the hub state of a split it already has",
-          "[ams][happy_hare][hh_multi_unit]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v3 connect keeps the hub state of a split it already has",
+                 "[ams][happy_hare][hh_multi_unit]") {
     helper.test_parse_mmu_state({{"gate_status", {1, 1, 1, 1}}, {"gate", 1}, {"filament_pos", 5}});
     REQUIRE(helper.get_system_info().units[0].hub_sensor_triggered);
     connect_with_fixture(helper, client,
@@ -5370,10 +5389,8 @@ TEST_CASE("Happy Hare v3 eSpooler list covering only some gates is not read per 
     CHECK(helper.get_system_info().espooler_state == "rewind");
 }
 
-TEST_CASE("Happy Hare v4 shows no bypass before its units are known", "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture, "Happy Hare v4 shows no bypass before its units are known",
+                 "[ams][happy_hare][hh_v4]") {
     const auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_two_unit.json");
     // The first v4 frame says has_bypass: true for every install.
     auto frame = fx["mmu_status"];
@@ -5400,11 +5417,9 @@ nlohmann::json v3_fixture(double version, const std::string& selector = "LinearS
 
 } // namespace
 
-TEST_CASE("Happy Hare clog detection is named the way each version takes it",
-          "[ams][happy_hare][hh_v4][clog]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare clog detection is named the way each version takes it",
+                 "[ams][happy_hare][hh_v4][clog]") {
     helper.initialize_test_gates(4);
 
     SECTION("before 3.42: ENABLE_CLOG_DETECTION and the calibrated clog length") {
@@ -5440,11 +5455,9 @@ TEST_CASE("Happy Hare clog detection is named the way each version takes it",
     }
 }
 
-TEST_CASE("Happy Hare reapplies each override alone, under its version's name",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare reapplies each override alone, under its version's name",
+                 "[ams][happy_hare][hh_v4]") {
     helper.initialize_test_gates(4);
     auto set_overrides = [&] {
         auto& o = HappyHareTestAccess::user_overrides(helper);
@@ -5488,11 +5501,9 @@ TEST_CASE("Happy Hare v4 frame names v4 parameters before the config query answe
     CHECK(helper.captured_gcodes == std::vector<std::string>{"MMU_TEST_CONFIG GEAR_LOAD_SPEED=70"});
 }
 
-TEST_CASE("Happy Hare v4 treats a disabled toolhead sensor as not fitted",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v4 treats a disabled toolhead sensor as not fitted",
+                 "[ams][happy_hare][hh_v4]") {
     const auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_two_unit.json");
     helper.test_parse_mmu_state(fx["mmu_status"]);
     connect_with_fixture(helper, client, fx);
@@ -5505,11 +5516,9 @@ TEST_CASE("Happy Hare v4 treats a disabled toolhead sensor as not fitted",
           std::vector<std::string>{"MMU_TEST_CONFIG TOOLHEAD_SENSOR_TO_NOZZLE=30.0 UNIT=1"});
 }
 
-TEST_CASE("Happy Hare v4 unit encoder flag comes from the unit's configured encoder",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v4 unit encoder flag comes from the unit's configured encoder",
+                 "[ams][happy_hare][hh_v4]") {
     auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_single_unit.json");
     // A Type A unit configured without an encoder.
     fx["mmu_machine"]["unit_0"]["selector_type"] = "LinearSelector";
@@ -5522,22 +5531,18 @@ TEST_CASE("Happy Hare v4 unit encoder flag comes from the unit's configured enco
     CHECK_FALSE(action_enabled(helper, "calibrate_encoder"));
 }
 
-TEST_CASE("Happy Hare connect with an unchanged split does not rebuild the units",
-          "[ams][happy_hare][hh_multi_unit]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare connect with an unchanged split does not rebuild the units",
+                 "[ams][happy_hare][hh_multi_unit]") {
     helper.test_parse_mmu_state({{"gate_status", {1, 1, 1, 1}}, {"gate", 1}});
     helper.mark_unit(0, "kept");
     connect_with_fixture(helper, client, v3_fixture(3.42));
     CHECK(helper.unit_marker(0) == "kept");
 }
 
-TEST_CASE("Happy Hare whole-machine drying stops the units it started when one refuses",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare whole-machine drying stops the units it started when one refuses",
+                 "[ams][happy_hare][hh_v4]") {
     auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_two_unit.json");
     fx["mmu_machine"]["unit_0"]["filament_heater"] = "heater_generic ercf_heater";
     helper.test_parse_mmu_state(fx["mmu_status"]);
@@ -5552,11 +5557,9 @@ TEST_CASE("Happy Hare whole-machine drying stops the units it started when one r
                                    "MMU_HEATER STOP=1 UNIT=0 GATES=0,1,2,3,4,5"});
 }
 
-TEST_CASE("Happy Hare v4 encoder flag holds when the split is unchanged",
-          "[ams][happy_hare][hh_v4]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v4 encoder flag holds when the split is unchanged",
+                 "[ams][happy_hare][hh_v4]") {
     auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_single_unit.json");
     // No display_name: the unit keeps the name "MMU", so the split is unchanged
     // and only the topologies are refreshed.
@@ -5635,12 +5638,8 @@ TEST_CASE("Happy Hare writes VENDOR to the gate map on v4 only", "[ams][happy_ha
     }
 }
 
-TEST_CASE("Happy Hare v4 takes a drying humidity target, v3 does not",
-          "[ams][happy_hare][hh_v4][dryer_humidity]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
-
+TEST_CASE_METHOD(HappyHareQueryFixture, "Happy Hare v4 takes a drying humidity target, v3 does not",
+                 "[ams][happy_hare][hh_v4][dryer_humidity]") {
     SECTION("v3: no capability, and the temp + time command is unchanged") {
         helper.initialize_test_gates(4);
         helper.set_config_defaults_for_test();
@@ -5715,11 +5714,9 @@ TEST_CASE("Happy Hare v4 takes a drying humidity target, v3 does not",
     }
 }
 
-TEST_CASE("Happy Hare v4 drives a chosen set of gates on per-gate heaters",
-          "[ams][happy_hare][hh_v4][dry_gates]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture,
+                 "Happy Hare v4 drives a chosen set of gates on per-gate heaters",
+                 "[ams][happy_hare][hh_v4][dry_gates]") {
     // Unit 0 (ERCF) shares one heater across its gates; unit 1 (Box Turtle) has one per
     // gate and an eSpooler.
     auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_two_unit.json");
@@ -5902,16 +5899,14 @@ TEST_CASE("Happy Hare v3 never offers a gate selection", "[ams][happy_hare][dry_
     CHECK(helper.captured_gcodes.empty());
 }
 
-TEST_CASE("Each slot carries its gate's drying state", "[ams][happy_hare][dry_gates]") {
+TEST_CASE_METHOD(HappyHareQueryFixture, "Each slot carries its gate's drying state",
+                 "[ams][happy_hare][dry_gates]") {
     using helix::printer::ZoneDryingState;
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
     const auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_two_unit.json");
     helper.test_parse_mmu_state(fx["mmu_status"]);
     connect_with_fixture(helper, client, fx);
 
-    auto state_of = [&helper](int gate) {
+    auto state_of = [this](int gate) {
         const auto info = helper.get_system_info();
         const SlotInfo* slot = info.get_slot_global(gate);
         REQUIRE(slot != nullptr);
@@ -5951,10 +5946,8 @@ TEST_CASE("A drying_state-only frame reaches the UI", "[ams][happy_hare][dry_gat
     CHECK(helper.get_system_info().get_slot_global(1)->drying_state == ZoneDryingState::Active);
 }
 
-TEST_CASE("Per-gate zones each carry their own unit's dryer", "[ams][happy_hare][dry_gates]") {
-    QueryCapturingClient client;
-    helix::test::RegisteredBackend<AmsBackendHappyHareTestHelper> helper_reg(nullptr, &client);
-    AmsBackendHappyHareTestHelper& helper = *helper_reg;
+TEST_CASE_METHOD(HappyHareQueryFixture, "Per-gate zones each carry their own unit's dryer",
+                 "[ams][happy_hare][dry_gates]") {
     const auto fx = helix::test::load_happy_hare_fixture("happy_hare_v4_two_unit.json");
     helper.test_parse_mmu_state(fx["mmu_status"]);
     connect_with_fixture(helper, client, fx);

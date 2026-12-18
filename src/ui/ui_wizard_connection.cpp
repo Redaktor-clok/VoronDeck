@@ -22,6 +22,7 @@
 #include "lan_sweep.h"
 #include "lvgl/lvgl.h"
 #include "moonraker_auth.h"
+#include "moonraker_manager.h"
 #include "platform_info.h"
 #include "printer_discovery.h"
 #include "printer_discovery_list.h"
@@ -320,15 +321,14 @@ void WizardConnectionStep::handle_test_connection_clicked() {
                 show_login_required(host, result);
                 return;
             }
-            connect_confirmed(tok, false, 5000);
+            connect_confirmed(tok, false);
         },
         api_key);
 
     LVGL_SAFE_EVENT_CB_END();
 }
 
-void WizardConnectionStep::connect_confirmed(const helix::LifetimeToken& tok, bool auto_probe,
-                                             uint32_t timeout_ms) {
+void WizardConnectionStep::connect_confirmed(const helix::LifetimeToken& tok, bool auto_probe) {
     std::string ip, port, api_key;
     {
         std::lock_guard<std::mutex> lock(saved_values_mutex_);
@@ -337,13 +337,15 @@ void WizardConnectionStep::connect_confirmed(const helix::LifetimeToken& tok, bo
         api_key = saved_api_key_;
     }
     IMoonrakerClient* client = get_moonraker_client();
-    if (!client) {
+    auto* manager = get_moonraker_manager();
+    if (!client || !manager || manager->client() != client) {
         auto_probe ? on_auto_probe_failure(tok)
                    : show_connection_failure(ConnectFailureKind::Unknown);
         return;
     }
     client->disconnect();
-    client->set_connection_timeout(timeout_ms);
+    // The HTTP probe is bounded separately. Keep the configured dial timeout
+    // on this WebSocket, which also handles all later automatic retries.
     // The tested address is not saved yet, so its key is recorded here rather than read
     // from the settings; it goes to this one host and port only.
     moonraker_auth::set_credential(
@@ -359,9 +361,7 @@ void WizardConnectionStep::connect_confirmed(const helix::LifetimeToken& tok, bo
             }
         });
     };
-    const int result = client->connect(
-        ws_url.c_str(), [report]() { report(true); }, [report]() { report(false); });
-    client->set_auto_reconnect(false);
+    const int result = manager->connect(ws_url, {}, report);
     if (result != 0) {
         spdlog::error("[{}] Failed to initiate connection: {}", get_name(), result);
         if (auto_probe) {
@@ -631,8 +631,7 @@ void WizardConnectionStep::attempt_auto_probe() {
                 std::lock_guard<std::mutex> lock(saved_values_mutex_);
                 saved_port_ = std::to_string(result.port);
             }
-            // Short: the probe runs unasked, so it gives up quickly.
-            connect_confirmed(tok, true, 3000);
+            connect_confirmed(tok, true);
         },
         probe_key);
 }

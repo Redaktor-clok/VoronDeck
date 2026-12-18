@@ -6,6 +6,7 @@
 #include "ui_observer_guard.h"
 
 #include "async_lifetime_guard.h"
+#include "helix_shared_callback.h"
 #include "json_fwd.h"
 #include "mock_http_file_server.h"
 #include "moonraker_events.h"
@@ -13,6 +14,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <queue>
 
 // Forward declarations
@@ -109,7 +111,12 @@ class MoonrakerManager {
      * @param http_base_url HTTP base URL (e.g., "http://192.168.1.100:7125")
      * @return 0 on success, non-zero on failure
      */
-    int connect(const std::string& websocket_url, const std::string& http_base_url);
+    int connect(const std::string& websocket_url, const std::string& http_base_url,
+                helix::SharedCallback<void(bool)> wizard_test = {});
+
+    /// Full wizard completion only. True if the caller should discover now.
+    /// A pending open or a redial runs discovery through the session callback.
+    bool finish_connection_test(const std::string& active_url);
 
     /**
      * @brief Process queued notifications on main thread
@@ -408,6 +415,17 @@ class MoonrakerManager {
     void present_event(const MoonrakerEvent& evt);
 
     // Owned resources
+    struct ConnectionTest {
+        enum class Phase { Waiting, Open, Dropped, Session, Rejected };
+        std::mutex mutex;
+        Phase phase = Phase::Waiting;
+        std::string url;
+        helix::SharedCallback<void(bool)> report;
+
+        /// True if the event belongs to the test rather than the live session.
+        bool handle_test_event(bool connected);
+    };
+    std::shared_ptr<ConnectionTest> m_connection_test;
     std::unique_ptr<helix::IMoonrakerClient> m_client;
     std::unique_ptr<MoonrakerAPI> m_api;
 

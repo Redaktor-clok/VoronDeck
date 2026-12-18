@@ -324,31 +324,43 @@ HttpResponsePtr trusted_request(const HttpRequestPtr& req, void* ssl_ctx,
 
 namespace {
 
-void* trusted_ctx() {
-    static void* const ctx = []() -> void* {
-        const CaStore store = find_ca_store();
+bool trusted_ctx(void*& ctx, TransferFailure* failure) {
+    static const CaStore store = find_ca_store();
+    static void* const shared = []() -> void* {
         if (store.empty()) {
-            spdlog::warn("[TLS] No CA certificate store found; update and telemetry servers "
-                         "will NOT be verified. Set SSL_CERT_FILE or install ca-certificates.");
+            spdlog::warn("[TLS] No CA store. HTTPS will not be verified. Install ca-certificates.");
             return nullptr;
         }
         spdlog::info("[TLS] Verifying our servers against {}{}", store.file,
                      store.dir.empty() ? "" : " + " + store.dir);
         return make_client_ctx(store);
     }();
-    return ctx;
+    ctx = shared;
+    if (shared || store.empty())
+        return true;
+    // A failed verifier must never select libhv's unverified default client.
+    spdlog::error("[TLS] Failed to create the certificate verifier. Request blocked.");
+    if (failure) {
+        *failure = {};
+        failure->kind = FailureKind::TlsHandshake;
+    }
+    return false;
 }
 
 } // namespace
 
 HttpResponsePtr trusted_request(const HttpRequestPtr& req, TransferFailure* failure) {
-    return detail::trusted_request(req, trusted_ctx(), failure);
+    void* ctx = nullptr;
+    return trusted_ctx(ctx, failure) ? detail::trusted_request(req, ctx, failure) : nullptr;
 }
 
 size_t trusted_download(const std::string& url, const std::string& path,
                         const std::function<void(size_t received, size_t total)>& progress,
                         TransferFailure* failure) {
-    return detail::trusted_download(url, path, progress, trusted_ctx(), failure);
+    void* ctx = nullptr;
+    if (!trusted_ctx(ctx, failure))
+        return 0;
+    return detail::trusted_download(url, path, progress, ctx, failure);
 }
 
 namespace detail {

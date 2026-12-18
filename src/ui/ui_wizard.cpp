@@ -38,7 +38,9 @@
 #include "i_moonraker_api.h"
 #include "i_moonraker_client.h"
 #include "lvgl/lvgl.h"
+#include "moonraker_manager.h"
 #include "platform_info.h"
+#include "printer_retarget.h"
 #include "runtime_config.h"
 #include "static_panel_registry.h"
 #include "subject_managed_panel.h"
@@ -1135,14 +1137,12 @@ void ui_wizard_complete() {
     // 6. Schedule deferred runout check - modal may need to show after wizard
     g_completion_timers.arm_runout_check(); // 500ms delay for UI to stabilize
 
-    // 7. Trigger re-discovery through Application's pre-registered callbacks.
-    // Discovery callbacks (set_hardware, init_fans, hardware validation, plugin detection,
-    // etc.) were registered in PrinterSession::init_moonraker() via setup_discovery_callbacks().
-    IMoonrakerClient* client = get_moonraker_client();
-    if (client && client->get_connection_state() == ConnectionState::CONNECTED) {
-        client->discover_printer([]() { spdlog::info("[Wizard] Post-wizard discovery complete"); });
-    } else {
-        spdlog::warn("[Wizard] Not connected after wizard - subsystems will initialize on restart");
+    // 7. Only a full finish accepts the tested socket. A pending open or a
+    // reconnect will start discovery itself through the session callbacks.
+    auto* manager = get_moonraker_manager();
+    if (manager && manager->finish_connection_test(helix::active_printer_ws_url())) {
+        manager->client()->discover_printer(
+            []() { spdlog::info("[Wizard] Post-wizard discovery complete"); });
     }
 
     // Tell Home Panel to reload immediately for printer image, type overlay

@@ -111,7 +111,8 @@ void clear_crash_marker(const std::string& path) noexcept {
     }
 }
 
-bool record_start_and_check_crash_loop(const std::string& marker_path, long long now_epoch) {
+bool record_start_and_check_crash_loop(const std::string& marker_path, long long now_epoch,
+                                       const std::string& boot_id) {
     constexpr size_t kMaxCrashRestarts = 3;
     constexpr long long kCrashWindowSec = 120;
 
@@ -119,9 +120,12 @@ bool record_start_and_check_crash_loop(const std::string& marker_path, long long
     std::vector<long long> recent_timestamps;
     {
         std::ifstream in(marker_path);
+        std::string previous_boot;
+        if (!boot_id.empty() && (!std::getline(in, previous_boot) || previous_boot != boot_id))
+            in.setstate(std::ios::failbit);
         long long ts;
-        while (in >> ts) {
-            if (now_epoch - ts < kCrashWindowSec) {
+        while (recent_timestamps.size() < kMaxCrashRestarts && in >> ts) {
+            if (ts >= 0 && ts <= now_epoch && now_epoch - ts < kCrashWindowSec) {
                 recent_timestamps.push_back(ts);
             }
         }
@@ -137,6 +141,8 @@ bool record_start_and_check_crash_loop(const std::string& marker_path, long long
     }
     // Write filtered timestamps plus current restart
     std::ofstream out(marker_path, std::ios::trunc);
+    if (!boot_id.empty())
+        out << boot_id << "\n";
     for (auto ts : recent_timestamps) {
         out << ts << "\n";
     }
@@ -148,10 +154,14 @@ void crash_loop_detected_and_record() {
     if (get_runtime_config()->is_test_mode()) {
         return;
     }
-    const auto now_epoch = std::chrono::duration_cast<std::chrono::seconds>(
-                               std::chrono::system_clock::now().time_since_epoch())
-                               .count();
-    record_start_and_check_crash_loop(crash_marker_path(), now_epoch);
+    // On boards without an RTC the wall clock can repeat after every power cycle.
+    std::string boot_id;
+    std::ifstream("/proc/sys/kernel/random/boot_id") >> boot_id;
+    using namespace std::chrono;
+    const auto seconds_now = boot_id.empty()
+                                 ? duration_cast<seconds>(system_clock::now().time_since_epoch())
+                                 : duration_cast<seconds>(steady_clock::now().time_since_epoch());
+    record_start_and_check_crash_loop(crash_marker_path(), seconds_now.count(), boot_id);
 }
 
 void promote_surviving_gpu_guards() {

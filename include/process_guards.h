@@ -31,7 +31,8 @@ const std::string& crash_marker_path();
 /// report whether enough recent starts accumulated to be a crash loop. A loop
 /// removes the marker, sets RuntimeConfig::crash_loop_safe_mode for this run and
 /// returns true; otherwise the start is appended.
-bool record_start_and_check_crash_loop(const std::string& marker_path, long long now_epoch);
+bool record_start_and_check_crash_loop(const std::string& marker_path, long long now_epoch,
+                                       const std::string& boot_id = {});
 
 /// record_start_and_check_crash_loop() against the real marker and clock. A no-op
 /// in test mode, where automation relaunches the binary rapidly by design.

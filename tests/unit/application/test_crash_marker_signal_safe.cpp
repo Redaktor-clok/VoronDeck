@@ -142,6 +142,13 @@ TEST_CASE("starts older than the window do not count toward a crash loop",
     CHECK_FALSE(helix::record_start_and_check_crash_loop(path, kNow + 20));
     // 200s later all three have aged out of the 120s window.
     CHECK_FALSE(helix::record_start_and_check_crash_loop(path, kNow + 200));
+    for (int i = 0; i < 3; ++i) {
+        CHECK_FALSE(helix::record_start_and_check_crash_loop(path, 40 + i, "boot-A"));
+    }
+    CHECK_FALSE(helix::record_start_and_check_crash_loop(path, 43, "boot-B"));
+    CHECK_FALSE(helix::record_start_and_check_crash_loop(path, 44, "boot-B"));
+    CHECK_FALSE(helix::record_start_and_check_crash_loop(path, 45, "boot-B"));
+    CHECK(helix::record_start_and_check_crash_loop(path, 46, "boot-B"));
     fs::remove(path);
 }
 

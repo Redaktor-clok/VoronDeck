@@ -261,7 +261,7 @@ class WizardConnectionStep : public helix::wizard::Step {
     void show_connection_failure(helix::ConnectFailureKind kind);
     /// Connects the live client to saved_ip_:saved_port_, the address a test confirmed,
     /// for the hardware discovery the next steps need.
-    void connect_confirmed(const helix::LifetimeToken& tok, bool auto_probe, uint32_t timeout_ms);
+    void connect_confirmed(const helix::LifetimeToken& tok, bool auto_probe);
 
     // Helper to set status icon and text imperatively with appropriate colors
     enum class StatusVariant { None, Success, Warning, Danger };

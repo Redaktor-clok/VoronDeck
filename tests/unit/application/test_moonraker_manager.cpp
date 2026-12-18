@@ -151,339 +151,114 @@ TEST_CASE("apply_mock_printer_identity settles the saved type", "[application][m
     }
 }
 
-TEST_CASE("should_start_print_collector - fresh print start", "[application][print_start]") {
-    // Transition from STANDBY to PRINTING with 0% progress = fresh print start
-    REQUIRE(MoonrakerManager::should_start_print_collector(PrintJobState::STANDBY,
-                                                           PrintJobState::PRINTING, 0, true));
-    // Non-initial transitions always start (user explicitly started a print)
-    REQUIRE(MoonrakerManager::should_start_print_collector(PrintJobState::STANDBY,
-                                                           PrintJobState::PRINTING, 0, false));
+TEST_CASE("should_start_print_collector - transitions without a duration sample",
+          "[application][print_start]") {
+    using State = PrintJobState;
+    struct Transition {
+        State from;
+        State to;
+        int progress;
+        bool initial;
+        bool start;
+    };
+    const Transition cases[] = {
+        // Only a boot-time join suppresses a STANDBY -> PRINTING transition.
+        {State::STANDBY, State::PRINTING, 0, true, true},
+        {State::STANDBY, State::PRINTING, 1, true, false},
+        {State::STANDBY, State::PRINTING, 31, true, false},
+        {State::STANDBY, State::PRINTING, 99, true, false},
+        {State::STANDBY, State::PRINTING, 100, true, false},
+        // CANCELLED -> STANDBY -> PRINTING can retain progress from the old job.
+        {State::STANDBY, State::PRINTING, 0, false, true},
+        {State::STANDBY, State::PRINTING, 1, false, true},
+        {State::STANDBY, State::PRINTING, 57, false, true},
+        {State::STANDBY, State::PRINTING, 100, false, true},
+        // A refresh, a resume and transitions away from printing never arm it.
+        {State::PRINTING, State::PRINTING, 0, false, false},
+        {State::PRINTING, State::PRINTING, 50, false, false},
+        {State::PAUSED, State::PRINTING, 0, false, false},
+        {State::PAUSED, State::PRINTING, 50, false, false},
+        {State::STANDBY, State::PAUSED, 0, false, false},
+        {State::STANDBY, State::COMPLETE, 0, false, false},
+        {State::PRINTING, State::COMPLETE, 100, false, false},
+        {State::PRINTING, State::CANCELLED, 50, false, false},
+    };
+    for (const auto& c : cases) {
+        CAPTURE(c.from, c.to, c.progress, c.initial);
+        // Keep exercising the default duration argument.
+        CHECK(MoonrakerManager::should_start_print_collector(c.from, c.to, c.progress, c.initial) ==
+              c.start);
+    }
 }
 
-TEST_CASE("should_start_print_collector - reprint after restart with stale terminal progress",
+TEST_CASE("should_start_print_collector - joining, restarting and recovering a print",
           "[application][print_start][regression]") {
-    // On-device bug: after an app restart with a just-completed print still in
-    // print_stats, progress stays pinned at a stale 100% from the terminal
-    // Complete state. The first user-started reprint then transitions
-    // Complete(3) -> Printing(1) with progress=100%, initial=true. The old
-    // unconditional mid-print-join skip fired here → collector skipped → NO
-    // pre-print phase tracking on the reprint. A transition INTO printing from a
-    // TERMINAL state (Complete/Cancelled/Error) is unambiguously a fresh
-    // user-started print, so the skip must NOT apply regardless of stale
-    // progress/duration.
-    SECTION("Complete -> Printing with stale progress=100, initial=true → STARTS") {
-        REQUIRE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::COMPLETE, PrintJobState::PRINTING,
-            /*current_progress=*/100, /*is_initial_transition=*/true,
-            /*current_print_duration=*/0));
-    }
-    SECTION("Cancelled -> Printing with stale progress + duration, initial=true → STARTS") {
-        REQUIRE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::CANCELLED, PrintJobState::PRINTING,
-            /*current_progress=*/57, /*is_initial_transition=*/true,
-            /*current_print_duration=*/600));
-    }
-    SECTION("Error -> Printing with stale progress, initial=true → STARTS") {
-        REQUIRE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::ERROR, PrintJobState::PRINTING,
-            /*current_progress=*/42, /*is_initial_transition=*/true,
-            /*current_print_duration=*/0));
-    }
-    SECTION("Cancelled -> Printing progress=0 initial=true → STARTS (unchanged)") {
-        REQUIRE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::CANCELLED, PrintJobState::PRINTING,
-            /*current_progress=*/0, /*is_initial_transition=*/true,
-            /*current_print_duration=*/0));
+    using State = PrintJobState;
+    struct ToPrinting {
+        State from;
+        int progress;
+        bool initial;
+        int seconds;
+        bool start;
+    };
+    const ToPrinting cases[] = {
+        // A terminal state identifies a fresh reprint even with stale progress at boot.
+        {State::COMPLETE, 100, true, 0, true},
+        {State::CANCELLED, 57, true, 600, true},
+        {State::ERROR, 42, true, 0, true},
+        {State::CANCELLED, 0, true, 0, true},
+        // On boot, duration can arrive before the first progress notification.
+        {State::STANDBY, 45, true, 0, false},
+        {State::STANDBY, 0, true, 10645, false},
+        {State::STANDBY, 0, true, 1, false},
+        {State::STANDBY, 0, true, 0, true},
+        {State::STANDBY, 0, false, 9999, true},
+        {State::STANDBY, 0, false, 0, true},
+        // AFC error recovery (#1042) keeps an underway job's phase and elapsed time.
+        {State::ERROR, 0, false, 10645, false},
+        {State::ERROR, 63, false, 10645, false},
+        {State::ERROR, 0, false, 0, true},
+    };
+    for (const auto& c : cases) {
+        CAPTURE(c.from, c.progress, c.initial, c.seconds);
+        CHECK(MoonrakerManager::should_start_print_collector(c.from, State::PRINTING, c.progress,
+                                                             c.initial, c.seconds) == c.start);
     }
 }
 
-TEST_CASE("should_start_print_collector - boot into running print still suppressed",
+TEST_CASE("should_complete_preprint - distinguish purge, stale layers and real print progress",
           "[application][print_start][regression]") {
-    // The genuine boot-into-active-print case presents as STANDBY -> PRINTING
-    // (printer was idle when we booted) with stale progress/duration from the
-    // running print. STANDBY is NOT terminal, so the mid-print-join skip must
-    // STILL fire — otherwise we'd show "Preparing Print" partway through a real
-    // print we joined at boot.
-    SECTION("Standby -> Printing progress>0 initial=true → SUPPRESSED") {
-        REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::STANDBY, PrintJobState::PRINTING,
-            /*current_progress=*/45, /*is_initial_transition=*/true,
-            /*current_print_duration=*/0));
-    }
-    SECTION("Standby -> Printing print_duration>0 (progress=0) initial=true → SUPPRESSED") {
-        REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::STANDBY, PrintJobState::PRINTING,
-            /*current_progress=*/0, /*is_initial_transition=*/true,
-            /*current_print_duration=*/10645));
-    }
-    SECTION("Standby -> Printing progress=0 duration=0 initial=true → STARTS (fresh start)") {
-        REQUIRE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::STANDBY, PrintJobState::PRINTING,
-            /*current_progress=*/0, /*is_initial_transition=*/true,
-            /*current_print_duration=*/0));
-    }
-}
-
-TEST_CASE("should_start_print_collector - mid-print detection (app boot only)",
-          "[application][print_start]") {
-    // App boots, finds print already running (initial transition with progress > 0)
-    // This is the ONLY case where mid-print detection should suppress the collector
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(PrintJobState::STANDBY,
-                                                                 PrintJobState::PRINTING, 1, true));
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-        PrintJobState::STANDBY, PrintJobState::PRINTING, 31, true));
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-        PrintJobState::STANDBY, PrintJobState::PRINTING, 99, true));
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-        PrintJobState::STANDBY, PrintJobState::PRINTING, 100, true));
-}
-
-TEST_CASE("should_start_print_collector - reprint after cancel with stale progress",
-          "[application][print_start]") {
-    // Real flow: CANCELLED → STANDBY → PRINTING with stale progress from old print.
-    // The prev_state seen is STANDBY (not CANCELLED). Non-initial transition must
-    // start the collector regardless of stale progress.
-    REQUIRE(MoonrakerManager::should_start_print_collector(PrintJobState::STANDBY,
-                                                           PrintJobState::PRINTING, 57, false));
-    REQUIRE(MoonrakerManager::should_start_print_collector(PrintJobState::STANDBY,
-                                                           PrintJobState::PRINTING, 100, false));
-    REQUIRE(MoonrakerManager::should_start_print_collector(PrintJobState::STANDBY,
-                                                           PrintJobState::PRINTING, 1, false));
-}
-
-TEST_CASE("should_start_print_collector - already printing", "[application][print_start]") {
-    // If already printing, no transition → don't start
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-        PrintJobState::PRINTING, PrintJobState::PRINTING, 0, false));
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-        PrintJobState::PRINTING, PrintJobState::PRINTING, 50, false));
-}
-
-TEST_CASE("should_start_print_collector - paused states", "[application][print_start]") {
-    // Transition from PAUSED to PRINTING = resume, not fresh start
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-        PrintJobState::PAUSED, PrintJobState::PRINTING, 0, false));
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-        PrintJobState::PAUSED, PrintJobState::PRINTING, 50, false));
-    // Transition to PAUSED (not PRINTING) = don't start
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(PrintJobState::STANDBY,
-                                                                 PrintJobState::PAUSED, 0, false));
-}
-
-TEST_CASE("should_start_print_collector - non-printing transitions", "[application][print_start]") {
-    // Transitions that don't involve PRINTING = don't start
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-        PrintJobState::STANDBY, PrintJobState::COMPLETE, 0, false));
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-        PrintJobState::PRINTING, PrintJobState::COMPLETE, 100, false));
-    REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-        PrintJobState::PRINTING, PrintJobState::CANCELLED, 50, false));
-}
-
-TEST_CASE("should_start_print_collector - mid-print attach via print_duration",
-          "[application][print_start]") {
-    // The state-change observer fires synchronously while print_progress is still
-    // 0 (virtual_sdcard / display_status haven't updated in the same tick).
-    // print_duration is the load-bearing mid-print signal: 0 at fresh start,
-    // >0 when joining a print already in progress. This case caused
-    // "Starting Print..." to stick mid-print and dropped print_elapsed updates.
-    SECTION("Initial transition with progress=0 but print_duration>0 → suppress") {
-        REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::STANDBY, PrintJobState::PRINTING,
-            /*current_progress=*/0, /*is_initial_transition=*/true,
-            /*current_print_duration=*/10645));
-    }
-    SECTION("Initial transition with both signals zero → fresh start") {
-        REQUIRE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::STANDBY, PrintJobState::PRINTING,
-            /*current_progress=*/0, /*is_initial_transition=*/true,
-            /*current_print_duration=*/0));
-    }
-    SECTION("Initial transition with print_duration=1s → still mid-print") {
-        REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::STANDBY, PrintJobState::PRINTING,
-            /*current_progress=*/0, /*is_initial_transition=*/true,
-            /*current_print_duration=*/1));
-    }
-    SECTION("Non-initial transition ignores print_duration (stale from prior print)") {
-        REQUIRE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::STANDBY, PrintJobState::PRINTING,
-            /*current_progress=*/0, /*is_initial_transition=*/false,
-            /*current_print_duration=*/9999));
-    }
-    SECTION("Default duration arg preserves backward compat") {
-        // Existing 4-arg call sites must still compile and behave identically
-        // when print_duration was never plumbed through.
-        REQUIRE(MoonrakerManager::should_start_print_collector(PrintJobState::STANDBY,
-                                                               PrintJobState::PRINTING, 0, true));
-    }
-}
-
-TEST_CASE("should_start_print_collector - mid-print error recovery does not restart collector",
-          "[application][print_start]") {
-    // AFC error recovery on a Voron drives PRINTING → ERROR → PRINTING without ever
-    // resetting the print. The recovery transition is non-initial, so the app-boot
-    // mid-print guard does not apply; print_duration carries the real elapsed time of
-    // the underway print. Restarting the collector here wipes phase state and leaves
-    // "Starting Print..." stuck on the Print Status panel (issue #1042).
-    SECTION("ERROR → PRINTING with print_duration>0 → suppress (the #1042 repro)") {
-        REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::ERROR, PrintJobState::PRINTING,
-            /*current_progress=*/0, /*is_initial_transition=*/false,
-            /*current_print_duration=*/10645));
-    }
-    SECTION("ERROR → PRINTING with high progress and print_duration>0 → suppress") {
-        REQUIRE_FALSE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::ERROR, PrintJobState::PRINTING,
-            /*current_progress=*/63, /*is_initial_transition=*/false,
-            /*current_print_duration=*/10645));
-    }
-    SECTION("ERROR → PRINTING with print_duration=0 → fresh start (error before extrusion)") {
-        // An error that occurred before any extrusion has no elapsed print time, so the
-        // following PRINTING transition is a genuine fresh start and must run the collector.
-        REQUIRE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::ERROR, PrintJobState::PRINTING,
-            /*current_progress=*/0, /*is_initial_transition=*/false,
-            /*current_print_duration=*/0));
-    }
-    SECTION("Fresh STANDBY → PRINTING still starts (guard is not always-false)") {
-        REQUIRE(MoonrakerManager::should_start_print_collector(
-            PrintJobState::STANDBY, PrintJobState::PRINTING,
-            /*current_progress=*/0, /*is_initial_transition=*/false,
-            /*current_print_duration=*/0));
-    }
-}
-
-// ============================================================================
-// Pre-print Completion Gate (should_complete_preprint)
-// ============================================================================
-// FIX C: the pre-print → printing hand-off must be gated on the REAL first
-// layer (print_stats.info.current_layer >= 1), NOT raw print_duration. On the
-// Snapmaker U1 (and any firmware whose PRINT_START purges/auto-feeds during
-// the print_stats.state=printing window) print_duration goes >0 while the
-// nozzle is still heating/homing, so the old "first extrusion" shortcut ended
-// the Preparing phase minutes early. Printers that never report real layer
-// data keep the old print_duration fallback so they still complete.
-
-TEST_CASE("should_complete_preprint - layer-reporting printer waits for layer 1",
-          "[application][print_start]") {
-    // U1 case: printer reports layers (sticky true), pre-print extrusion drives
-    // print_duration > 0 while current_layer is still 0. Must NOT complete.
-    // seen_layer_zero is true here (the fresh 0 for this print was observed).
-    SECTION("Pre-print extrusion (print_duration>0, current_layer==0) does NOT complete") {
-        REQUIRE_FALSE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/0, /*print_duration=*/42,
-            /*seen_layer_zero=*/true));
-    }
-    SECTION("Long pre-print purge still does NOT complete while layer==0") {
-        REQUIRE_FALSE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/0, /*print_duration=*/600,
-            /*seen_layer_zero=*/true));
-    }
-    SECTION("First real layer (current_layer==1) DOES complete once zero was seen") {
-        REQUIRE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/1, /*print_duration=*/42,
-            /*seen_layer_zero=*/true));
-    }
-    SECTION("Any layer >= 1 completes once zero was seen (later observation)") {
-        REQUIRE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/5, /*print_duration=*/100,
-            /*seen_layer_zero=*/true));
-    }
-    SECTION("Layer 1 with print_duration still 0 completes (layer is authoritative)") {
-        // current_layer can lead print_duration on some firmwares — the real
-        // first layer is the signal, not extrusion timing.
-        REQUIRE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/1, /*print_duration=*/0,
-            /*seen_layer_zero=*/true));
-    }
-}
-
-TEST_CASE("should_complete_preprint - layer-reporting printer NEVER uses print_duration fallback",
-          "[application][print_start][regression]") {
-    // L093 device-realism regression: this replicates the EXACT on-device U1
-    // pre-print state, where the prior unit tests fed a convenient value and
-    // missed the bug. On the U1 the printer reports layers (sticky true, because
-    // print_stats.info.total_layer is present from print start), the slicer
-    // auto-feed/purge drives print_duration > 0 while current_layer is still 0
-    // and the nozzle is still heating. The earlier fix discriminated on the racy
-    // per-print has_real_layer_data, which reset_for_new_print() had transiently
-    // cleared to false → the print_duration fallback fired mid-purge ("first
-    // extrusion (fallback)") and dropped Preparing minutes early. With the sticky
-    // discriminator a layer-reporting printer must NEVER take the print_duration
-    // fallback — only the real 0->>=1 edge completes it.
-    SECTION("Sticky-true + current_layer=0 + print_duration>0 → does NOT complete (the bug)") {
-        REQUIRE_FALSE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/0, /*print_duration=*/120,
-            /*seen_layer_zero=*/true));
-    }
-    SECTION("Sticky-true, big purge duration, layer still 0 → does NOT complete") {
-        REQUIRE_FALSE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/0, /*print_duration=*/900,
-            /*seen_layer_zero=*/true));
-    }
-    SECTION("Sticky-true, the real first layer edge 0->1 → completes") {
-        REQUIRE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/1, /*print_duration=*/120,
-            /*seen_layer_zero=*/true));
-    }
-}
-
-TEST_CASE("should_complete_preprint - stale layer from previous print does NOT complete",
-          "[application][print_start][regression]") {
-    // Back-to-back prints: the previous print ended at e.g. current_layer=250
-    // with the printer reporting layers (sticky true). reset_for_new_print()
-    // (which zeroes the layer subject) is dispatched async AFTER
-    // collector->start(), so there is a window where the collector is active but
-    // current_layer still reads 250 and we have NOT yet observed a fresh 0
-    // (seen_layer_zero=false). A pure level read would complete the new print's
-    // pre-print phase instantly — the exact regression. The seen_layer_zero edge
-    // guard must reject it.
-    SECTION("Stale layer 250, zero not yet observed → does NOT complete") {
-        REQUIRE_FALSE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/250, /*print_duration=*/0,
-            /*seen_layer_zero=*/false));
-    }
-    SECTION("Stale layer 250 WITH pre-print extrusion (duration>0) → still does NOT complete") {
-        REQUIRE_FALSE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/250, /*print_duration=*/30,
-            /*seen_layer_zero=*/false));
-    }
-    SECTION("Even current_layer==1 does NOT complete before a fresh 0 was observed") {
-        REQUIRE_FALSE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/1, /*print_duration=*/0,
-            /*seen_layer_zero=*/false));
-    }
-    SECTION("After reset zeroes the layer (seen_layer_zero=true), layer 1 completes normally") {
-        REQUIRE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/true, /*current_layer=*/1, /*print_duration=*/0,
-            /*seen_layer_zero=*/true));
-    }
-}
-
-TEST_CASE("should_complete_preprint - non-layer-reporting printer falls back to print_duration",
-          "[application][print_start]") {
-    // A printer that has NEVER emitted SET_PRINT_STATS_INFO / virtual_sdcard.layer
-    // this session (printer_reports_layers sticky-false) must keep the OLD
-    // behavior: complete on first extrusion. Otherwise it would never leave
-    // Preparing (its current_layer is only a progress-derived estimate, not a
-    // real signal). seen_layer_zero is irrelevant on this fallback path.
-    SECTION("print_duration>0 completes when printer never reported layers") {
-        REQUIRE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/false, /*current_layer=*/0, /*print_duration=*/3,
-            /*seen_layer_zero=*/false));
-    }
-    SECTION("print_duration==0 does NOT complete when printer never reported layers") {
-        REQUIRE_FALSE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/false, /*current_layer=*/0, /*print_duration=*/0,
-            /*seen_layer_zero=*/true));
-    }
-    SECTION("Estimated layer >= 1 alone does NOT complete (estimate is not a real signal)") {
-        // For a non-reporting printer current_layer is progress-derived and can
-        // read >=1 during pre-print; only print_duration is trusted here.
-        REQUIRE_FALSE(MoonrakerManager::should_complete_preprint(
-            /*printer_reports_layers=*/false, /*current_layer=*/2, /*print_duration=*/0,
-            /*seen_layer_zero=*/true));
+    struct Sample {
+        bool reports_layers;
+        int layer;
+        int seconds;
+        bool seen_zero;
+        bool complete;
+    };
+    const Sample samples[] = {
+        // Purging can advance print_duration minutes before the first real layer.
+        // The printer's ability to report layers stays sticky across reset (L093).
+        {true, 0, 42, true, false},
+        {true, 0, 120, true, false},
+        {true, 0, 600, true, false},
+        {true, 0, 900, true, false},
+        {true, 1, 0, true, true},
+        {true, 1, 42, true, true},
+        {true, 1, 120, true, true},
+        {true, 5, 100, true, true},
+        // The previous job's layer may still be visible before the async reset.
+        {true, 250, 0, false, false},
+        {true, 250, 30, false, false},
+        {true, 1, 0, false, false},
+        // Without layer reports, only elapsed time counts, even with an estimate.
+        {false, 0, 3, false, true},
+        {false, 0, 0, true, false},
+        {false, 2, 0, true, false},
+    };
+    for (const auto& s : samples) {
+        CAPTURE(s.reports_layers, s.layer, s.seconds, s.seen_zero);
+        CHECK(MoonrakerManager::should_complete_preprint(s.reports_layers, s.layer, s.seconds,
+                                                         s.seen_zero) == s.complete);
     }
 }
 
@@ -1009,8 +784,10 @@ TEST_CASE("should_stop_collector_on_klippy_state stops on shutdown and error",
 // is true, and it is true because this observer drove the phase subject off
 // IDLE. Drives the real manager with its mock client.
 
+#include "ui_update_queue.h"
+
+#include "../../fake_moonraker_client.h"
 #include "../../test_helpers/moonraker_manager_test_access.h"
-#include "../../test_helpers/update_queue_test_access.h"
 #include "ams_state.h"
 #include "app_globals.h"
 #include "application_test_fixture.h"
@@ -1081,7 +858,7 @@ TEST_CASE_METHOD(ManagerCollectorArmingFixture,
     // A print started from another frontend: only print_stats moves.
     lv_subject_set_int(ps.print_state().get_print_state_enum_subject(),
                        static_cast<int>(PrintJobState::PRINTING));
-    helix::ui::UpdateQueueTestAccess::drain(helix::ui::UpdateQueue::instance());
+    helix::ui::UpdateQueue::instance().drain();
 
     // The collector started and published its first phase (deferred through
     // the UpdateQueue, hence the drain above): the phase left IDLE, which is
@@ -1103,12 +880,131 @@ TEST_CASE_METHOD(ManagerCollectorArmingFixture,
     collector->enable_fallbacks();
     // The active flag a phase past INITIALIZING needs to publish.
     lv_subject_set_int(ps.print_state().get_print_active_subject(), 1);
-    helix::ui::UpdateQueueTestAccess::drain(helix::ui::UpdateQueue::instance());
+    helix::ui::UpdateQueue::instance().drain();
 
     // A cold G28 moves no heater target; only homed_axes changes.
     lv_subject_copy_string(ps.motion_state().get_homed_axes_subject(), "xy");
-    helix::ui::UpdateQueueTestAccess::drain(helix::ui::UpdateQueue::instance());
+    helix::ui::UpdateQueue::instance().drain();
     CHECK(lv_subject_get_int(ps.print_state().get_print_start_phase_subject()) ==
           static_cast<int>(PrintStartPhase::HOMING));
     collector->stop();
+}
+
+namespace {
+struct WizardSessionClient : helix::test::FakeMoonrakerClient {
+    int discoveries = 0;
+    int redials = 0;
+    bool retry = true;
+    bool open_during_redial = false;
+    void discover_printer(helix::SharedCallback<void()>,
+                          helix::SharedCallback<void(const std::string&)>) override {
+        ++discoveries;
+    }
+    void set_auto_reconnect(bool enabled) override {
+        retry = enabled;
+    }
+    void force_reconnect() override {
+        ++redials;
+        if (open_during_redial) {
+            connection_state = helix::ConnectionState::CONNECTED;
+            fire_connected();
+        }
+    }
+};
+} // namespace
+
+TEST_CASE("Only the accepted wizard connection resumes discovery after a firmware restart",
+          "[application][moonraker_manager][reconnect]") {
+    MoonrakerManager manager;
+    auto fake = std::make_unique<WizardSessionClient>();
+    auto* client = fake.get();
+    helix::MoonrakerManagerTestAccess::install_client(manager, std::move(fake));
+    const std::string url = "ws://mock:7125/websocket";
+    using State = helix::ConnectionState;
+    int calls = 0;
+    auto start_test = [&] {
+        REQUIRE(manager.connect(url, {}, [&](bool) { ++calls; }) == 0);
+        REQUIRE_FALSE(client->retry);
+    };
+    auto open_test = [&] {
+        start_test();
+        REQUIRE(client->fire_connected());
+        CHECK(calls == 1);
+        CHECK(client->discoveries == 0);
+    };
+
+    SECTION("a normal session without a wizard test discovers only on an open socket") {
+        client->connection_state = State::DISCONNECTED;
+        CHECK_FALSE(manager.finish_connection_test(url));
+        client->connection_state = State::CONNECTED;
+        CHECK(manager.finish_connection_test(url));
+    }
+    SECTION("CONNECTED precedes its callback, which must own the first discovery") {
+        start_test();
+        CHECK_FALSE(manager.finish_connection_test(url));
+        CHECK(client->retry);
+        REQUIRE(client->fire_connected());
+        CHECK(client->discoveries == 1);
+        CHECK(calls == 0);
+    }
+    SECTION("an unopened test is rejected even if a callback arrives late") {
+        start_test();
+        client->connection_state = State::CONNECTING;
+        CHECK_FALSE(manager.finish_connection_test(url));
+        REQUIRE(client->fire_connected());
+        CHECK_FALSE(client->retry);
+        CHECK(client->redials == 0);
+        CHECK(client->discoveries == 0);
+        CHECK(calls == 0);
+    }
+    SECTION("ready after FIRMWARE_RESTART and socket reopen use session callbacks") {
+        open_test();
+        CHECK(manager.finish_connection_test(url));
+        CHECK_FALSE(manager.finish_connection_test(url));
+        CHECK(client->retry);
+        CHECK(client->redials == 0);
+        REQUIRE(client->fire_connected());
+        REQUIRE(client->fire_disconnected());
+        REQUIRE(client->fire_connected());
+        CHECK(client->discoveries == 2);
+        CHECK(calls == 1);
+    }
+    SECTION("a closed test socket is redialed once") {
+        open_test();
+        client->connection_state =
+            GENERATE(State::DISCONNECTED, State::FAILED, State::RECONNECTING);
+        client->open_during_redial = GENERATE(false, true);
+        CAPTURE(client->connection_state, client->open_during_redial);
+        CHECK_FALSE(manager.finish_connection_test(url));
+        CHECK_FALSE(manager.finish_connection_test(url));
+        CHECK(client->retry);
+        CHECK(client->redials == 1);
+        if (!client->open_during_redial) {
+            REQUIRE(client->fire_connected());
+        }
+        CHECK(client->discoveries == 1);
+        CHECK(calls == 1);
+    }
+    SECTION("a reconnect already in progress needs no second dial") {
+        open_test();
+        REQUIRE(client->fire_disconnected());
+        CHECK(calls == 2);
+        client->connection_state = State::CONNECTING;
+        CHECK_FALSE(manager.finish_connection_test(url));
+        CHECK(client->redials == 0);
+        CHECK(client->retry);
+        REQUIRE(client->fire_connected());
+        CHECK(client->discoveries == 1);
+        CHECK(calls == 2);
+    }
+    SECTION("a changed profile must not reconnect the old URL") {
+        open_test();
+        client->connection_state = State::FAILED;
+        CHECK_FALSE(manager.finish_connection_test("ws://other:7125/websocket"));
+        CHECK_FALSE(client->retry);
+        CHECK(client->redials == 0);
+        REQUIRE(client->fire_connected());
+        CHECK(client->discoveries == 0);
+        CHECK(calls == 1);
+    }
 }

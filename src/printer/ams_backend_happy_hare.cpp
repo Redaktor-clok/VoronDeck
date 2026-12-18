@@ -1333,14 +1333,9 @@ void AmsBackendHappyHare::file_gate_readings_locked(MmuFrame& frame) {
             slot_status_reports_filament(slot_status_from_happy_hare(gate_status_raw_[i]));
         ams::ingest(lane_id(static_cast<int>(i)), sensed);
 
-        // An empty gate that now holds filament is an insert. The gate map
-        // carries no material or colour the reader read off the spool - those
-        // keys are a remembered declaration, not a reading - so the spool_id
-        // binding is the only word on what went in: a gate the MMU names keeps
-        // its details silently either way (same spool, or the binding verdict
-        // swaps them), and an unnamed gate asks. entry->info.status still
-        // holds the previous frame's stamp here; refresh_gate_statuses_locked
-        // rewrites it after this loop.
+        // Until refresh_gate_statuses_locked runs, EMPTY still describes the previous frame.
+        // Ask about an insert only when the MMU supplies no spool ID. The gate map can
+        // retain the previous spool's colour and material.
         if (sensed.present) {
             const auto* entry = slots_.get(static_cast<int>(i));
             const auto binding = gate_readings_.find(static_cast<int>(i));
@@ -1434,17 +1429,9 @@ void AmsBackendHappyHare::refresh_gate_statuses_locked() {
 
         SlotStatus status = slot_status_from_happy_hare(gate_status_raw_[i]);
 
-        // The gate Happy Hare reports loaded reads LOADED whatever its fill
-        // state is — including gate_status 2 (from_buffer), which the old
-        // `status == AVAILABLE` precondition silently excluded, so a buffered
-        // gate never showed as seated while it was feeding the toolhead.
-        //
-        // gate_status 0 is the deliberate exception. An empty gate that Happy
-        // Hare still names as loaded is a runout: the filament it already fed is
-        // at the toolhead, but the gate has nothing left, and load_filament()'s
-        // "slot not available" refusal keys on EMPTY. That disagreement with the
-        // aggregate pair is also why this backend does not claim
-        // has_per_slot_loaded_authority() — see the comment there.
+        // A loaded gate can feed from the buffer (gate_status 2). During runout the
+        // toolhead can still hold filament after the gate empties. Keep EMPTY so
+        // load_filament() refuses that gate. See has_per_slot_loaded_authority().
         if (system_info_.filament_loaded && static_cast<int>(i) == system_info_.current_slot &&
             status != SlotStatus::EMPTY) {
             status = SlotStatus::LOADED;
@@ -1513,10 +1500,19 @@ AmsBackendHappyHare::classify_error(const std::string& raw_line,
             reason = bare.substr(at + 9);
         } else if (bare.rfind("MMU issue: ", 0) == 0) {
             reason = bare.substr(11);
+        } else if (ctx.is_paused && !reason_for_pause_.empty() &&
+                   (bare == "MMU issue" || bare == "MMU issue detected. Print will be paused" ||
+                    bare == "MMU issue detected whilst printer is paused")) {
+            reason = reason_for_pause_;
         } else {
-            reason = !reason_for_pause_.empty() ? reason_for_pause_ : bare;
+            reason = bare;
         }
-    } else if (ctx.is_paused && !reason_for_pause_.empty()) {
+    } else if (ctx.is_paused && !bare.empty() && !reason_for_pause_.empty() &&
+               (bare == reason_for_pause_ || bare == display_reason(reason_for_pause_) ||
+                reason_for_pause_.rfind(bare + " ", 0) == 0 ||
+                reason_for_pause_.rfind(bare + "\n", 0) == 0)) {
+        // Expand terse HH lines such as "Runout detected" only when they match
+        // the pause. A new Klipper error must keep its own cause and actions.
         reason = reason_for_pause_;
     } else {
         return std::nullopt;
