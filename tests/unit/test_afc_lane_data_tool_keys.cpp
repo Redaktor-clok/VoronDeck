@@ -4,15 +4,7 @@
  * @file test_afc_lane_data_tool_keys.cpp
  * @brief Applying lane_data under AFC's laneN → T(n) key change (AFC-Klipper-Add-On #832).
  *
- * Virtual tools let one lane answer to several T(n) macros, so dev/1.3 keys
- * each record by the T(n) mapping itself, one record per mapped tool, with no
- * lane identity inside. The join is tool → slot, through the mapping the status
- * path builds from lane "map"/"current_map". The DB path must not lose the
- * payload:
- *   - T(n) records apply once a tool mapping exists (even non-identity ones)
- *   - a T(n)-only payload never bootstraps the slot registry (keys are tools)
- *   - a payload that arrives before any mapping is parked and replayed when
- *     the mapping lands — query_lane_data() is one-shot and never retried
+ * The DB read runs once. Only unclaimed keys can wait for a later mapping.
  */
 
 #include "ams_backend_afc.h"
@@ -70,21 +62,30 @@ TEST_CASE("multi-mapped lane receives its records from every T key",
     AmsBackendAfc afc(nullptr, nullptr);
     helix::test::init_afc_lanes(afc, {"lane1", "lane2"});
 
-    // One lane, two tools — the virtual-tools shape (#605). current_map picks
-    // T16 as the active one; both records describe the same spool upstream.
-    feed_lane_status(afc, "lane1",
-                     {{"map", nlohmann::json::array({"T16", "T17"})}, {"current_map", "T16"}});
+    const auto blue = tool_record("#0000FF", "ASA", "Blue ASA", "Polymaker", 3);
+    const nlohmann::json data{{"T16", blue},
+                              {"T17", blue},
+                              {"T1", tool_record("#FFFF00", "TPU", "Yellow TPU", "Sunlu", 4)}};
+    const bool db_first = GENERATE(false, true);
+    if (db_first) {
+        feed_lane_data(afc, data);
+    }
+    feed_lane_status(afc, "lane1", {{"map", {"T16", "T17"}}, {"current_map", "T16"}});
     feed_lane_status(afc, "lane2", {{"map", "T1"}});
-
-    feed_lane_data(afc, {
-                            {"T16", tool_record("#0000FF", "ASA", "Blue ASA", "Polymaker", 3)},
-                            {"T17", tool_record("#0000FF", "ASA", "Blue ASA", "Polymaker", 3)},
-                            {"T1", tool_record("#FFFF00", "TPU", "Yellow TPU", "Sunlu", 4)},
-                        });
-
+    if (!db_first) {
+        feed_lane_data(afc, data);
+    }
     CHECK(afc.get_slot_info(0).color_rgb == 0x0000FF);
     CHECK(afc.get_slot_info(0).brand == "Polymaker");
     CHECK(afc.get_slot_info(1).color_rgb == 0xFFFF00);
+
+    // Reassign both a primary tool and an alias without changing either spool.
+    feed_lane_status(afc, "lane1", {{"map", {"T16", "T1"}}, {"current_map", "T1"}});
+    feed_lane_status(afc, "lane2", {{"map", "T17"}});
+    CHECK(afc.get_slot_info(0).mapped_tool == 1);
+    CHECK(afc.get_slot_info(0).spoolman_id == 3);
+    CHECK(afc.get_slot_info(1).mapped_tool == 17);
+    CHECK(afc.get_slot_info(1).spoolman_id == 4);
 }
 
 TEST_CASE("lane-name keys still apply without any tool mapping", "[afc][lane_data][tool_keys]") {
@@ -106,9 +107,7 @@ TEST_CASE("a T-only payload never bootstraps the slot registry", "[afc][lane_dat
                             {"T1", tool_record("#00FF00", "PETG", "Green PETG", "Prusament", 9)},
                         });
 
-    // Slots are named by lanes (discovery's job). "T0"/"T1" slots here would
-    // poison the registry for the whole session — lane data never resolves to
-    // them and the status path only iterates slots that exist.
+    // T0 and T1 name tools, never undiscovered lanes.
     CHECK(afc.get_system_info().total_slots == 0);
 }
 
@@ -117,16 +116,16 @@ TEST_CASE("T-keyed payload arriving before the mapping is parked and replayed",
     AmsBackendAfc afc(nullptr, nullptr);
     helix::test::init_afc_lanes(afc, {"lane1", "lane2"});
 
-    // DB reply wins the race: no lane has a map yet.
     feed_lane_data(afc, {{"T0", tool_record("#FF0000", "PLA", "Red PLA", "Overture", 7)}});
     CHECK(afc.get_slot_info(0).color_rgb == kDefaultColor); // parked, not dropped
 
+    feed_lane_status(afc, "lane2", {{"prep", true}});
+    CHECK(afc.get_slot_info(0).color_rgb == kDefaultColor);
     // A mapping for a DIFFERENT tool leaves T0 parked.
     feed_lane_status(afc, "lane2", {{"map", "T1"}});
     CHECK(afc.get_slot_info(0).color_rgb == kDefaultColor);
     CHECK(afc.get_slot_info(1).color_rgb == kDefaultColor);
 
-    // The subscription names lane1's tool; the parked payload must replay.
     feed_lane_status(afc, "lane1", {{"map", "T0"}});
     CHECK(afc.get_slot_info(0).color_rgb == 0xFF0000);
     CHECK(afc.get_slot_info(0).spool_name == "Red PLA");

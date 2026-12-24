@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -32,10 +33,17 @@ template <typename T> [[nodiscard]] std::optional<T> read_scalar(const nlohmann:
     return std::nullopt;
 }
 
-/// A JSON integer (not a float) as an int; nullopt for anything else.
+/// Reject values that would wrap to another tool, gate or spool ID.
 [[nodiscard]] inline std::optional<int> read_integer(const nlohmann::json& v) {
-    if (v.is_number_integer()) {
-        return v.get<int>();
+    using Range = std::numeric_limits<int>;
+    if (v.is_number_unsigned()) {
+        const auto n = v.get<nlohmann::json::number_unsigned_t>();
+        if (n <= Range::max())
+            return static_cast<int>(n);
+    } else if (v.is_number_integer()) {
+        const auto n = v.get<nlohmann::json::number_integer_t>();
+        if (n >= Range::min() && n <= Range::max())
+            return static_cast<int>(n);
     }
     return std::nullopt;
 }

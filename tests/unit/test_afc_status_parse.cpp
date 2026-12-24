@@ -21,8 +21,9 @@ TEST_CASE("AFC lane identity: a null spool_id clears, a non-integer says nothing
         REQUIRE(cleared.spool_id);
         CHECK_FALSE(cleared.spool_id->has_value());
 
-        CHECK_FALSE(afc::read_lane_identity(json{{"spool_id", "x"}}, surface).spool_id);
-        CHECK_FALSE(afc::read_lane_identity(json{{"spool_id", 7.5}}, surface).spool_id);
+        for (const json& bad : json::array({"x", 7.5, -2147483649LL, 4294967297ULL, UINT64_MAX})) {
+            CHECK_FALSE(afc::read_lane_identity(json{{"spool_id", bad}}, surface).spool_id);
+        }
         CHECK_FALSE(afc::read_lane_identity(json::object(), surface).spool_id);
     }
 }

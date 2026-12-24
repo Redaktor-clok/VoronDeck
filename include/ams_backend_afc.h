@@ -1265,18 +1265,15 @@ class AmsBackendAfc : public AmsSubscriptionBackend {
     /// per lane, so the extras of a multi-tool lane live only here.
     std::unordered_map<std::string, std::vector<int>> lane_map_tools_;
 
-    // A lane_data payload keyed by T(n) (virtual-tools firmware, #832) that
-    // arrived while no tool mapping could resolve its records. Kept whole and
-    // replayed once apply_lane_status() lands a mapping, because
-    // query_lane_data() is one-shot and never retried. Cleared (re-parked) by
-    // the replay itself if records still resolve to nothing.
-    std::optional<std::vector<afc::LaneDataRecord>> pending_tool_lane_data_;
+    // Only records awaiting their first firmware mapping. Replaying a resolved
+    // T number after SET_MAP would move the old lane's spool to the new lane.
+    std::vector<afc::LaneDataRecord> pending_tool_lane_data_;
 
     // Slots whose tool mapping the FIRMWARE asserted via a lane "map" field.
     // initialize_slots() seeds a 1:1 identity placeholder, and a T(n)-keyed
     // lane_data join that trusted it could paint another lane's spool onto a
     // slot nothing corrects until a real map arrives. apply_lane_data() only
-    // resolves tool keys through slots in this set; everything else parks.
+    // resolves tool keys through slots in this set.
     // Reset with the registry in initialize_slots().
     std::set<int> firmware_mapped_slots_;
 

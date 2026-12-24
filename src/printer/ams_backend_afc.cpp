@@ -2575,14 +2575,8 @@ void AmsBackendAfc::apply_lane_status(int slot_index, const std::string& lane_na
                 firmware_mapped_slots_.insert(slot_index);
                 spdlog::trace("[AMS AFC] Lane {} mapped to tool T{}", lane_name, chosen);
 
-                // A T(n)-keyed lane_data payload that arrived before any mapping
-                // existed could not resolve its records. This mapping may be the
-                // one they were waiting for, and query_lane_data() is one-shot —
-                // replay is their only second chance. apply_lane_data() re-parks
-                // whatever still resolves to nothing.
-                if (pending_tool_lane_data_.has_value()) {
-                    std::vector<afc::LaneDataRecord> pending = std::move(*pending_tool_lane_data_);
-                    pending_tool_lane_data_.reset();
+                if (!pending_tool_lane_data_.empty()) {
+                    auto pending = std::move(pending_tool_lane_data_);
                     apply_lane_data(pending);
                 }
 
@@ -3810,7 +3804,7 @@ void AmsBackendAfc::apply_lane_data(const std::vector<afc::LaneDataRecord>& reco
     std::vector<const afc::LaneDataRecord*> slot_records(
         slots_.is_initialized() ? static_cast<size_t>(slots_.slot_count()) : 0, nullptr);
     std::vector<std::string> lane_keys; // lane-name keys, for bootstrap only
-    bool has_unresolved_tool_key = false;
+    pending_tool_lane_data_.clear();
 
     for (const auto& record : records) {
         // Lane-name reading first (see comment above).
@@ -3835,20 +3829,18 @@ void AmsBackendAfc::apply_lane_data(const std::vector<afc::LaneDataRecord>& reco
             if (!slot_records[slot]) {
                 slot_records[slot] = &record;
             }
-        } else {
-            // No lane claims this tool (yet), or the mapping is still the
-            // identity placeholder initialize_slots() seeded. Park the whole
-            // payload: the DB query is one-shot, so the record must survive
-            // until a firmware-asserted mapping arrives — apply_lane_status()
-            // replays it.
-            has_unresolved_tool_key = true;
+        } else if (slot_records.empty() || firmware_mapped_slots_.size() < slot_records.size()) {
+            // A sensor-only frame or another lane's map can arrive first. An
+            // extra T on a mapped lane, however, already describes that spool.
+            const bool alias =
+                std::any_of(lane_map_tools_.begin(), lane_map_tools_.end(), [&](const auto& lane) {
+                    const auto& tools = lane.second;
+                    return std::find(tools.begin(), tools.end(), record.tool) != tools.end();
+                });
+            if (!alias) {
+                pending_tool_lane_data_.push_back(record);
+            }
         }
-    }
-
-    if (has_unresolved_tool_key) {
-        pending_tool_lane_data_ = records;
-    } else {
-        pending_tool_lane_data_.reset();
     }
 
     // Extract lane names and sort numerically (lane2 < lane10, not alphabetically)
