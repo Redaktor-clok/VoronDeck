@@ -133,6 +133,7 @@ TEST_CASE("a start after three recent ones is a crash loop and clears the marker
 
 TEST_CASE("starts older than the window do not count toward a crash loop",
           "[application][crash_loop]") {
+    ScopedRuntimeConfig scoped_config;
     const std::string path = temp_marker_path("window");
     fs::remove(path);
     constexpr long long kNow = 1770000000;
