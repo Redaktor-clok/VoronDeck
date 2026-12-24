@@ -9,6 +9,7 @@
 #include "../lvgl_ui_test_fixture.h"
 #include "../mocks/mock_mdns_discovery.h"
 #include "../test_helpers/fake_connection_test.h"
+#include "../test_helpers/moonraker_manager_test_access.h"
 #include "../test_helpers/scoped_moonraker_client.h"
 #include "../test_helpers/update_queue_test_access.h"
 #include "../ui_test_utils.h"
@@ -526,22 +527,38 @@ TEST_CASE_METHOD(LVGLTestFixture, "Connection step: destructor cancels the auto-
     process_lvgl(150);
 }
 
-// ============================================================================
-// mDNS discovery behind a hidden section (#1217)
-// ============================================================================
+namespace {
+
+// The wizard hands a successful probe to the manager that owns the live client.
+struct WizardTransportFixture : LVGLUITestFixture {
+    using Client = helix::test::FakeMoonrakerClient;
+    MoonrakerManager manager;
+    MoonrakerManager* previous = get_moonraker_manager();
+    Client& client;
+    ScopedMoonrakerClient installed;
+
+    explicit WizardTransportFixture(std::unique_ptr<Client> fake = std::make_unique<Client>())
+        : client(*fake), installed(&client) {
+        MoonrakerManagerTestAccess::install_client(manager, std::move(fake));
+        set_moonraker_manager(&manager);
+    }
+    ~WizardTransportFixture() override {
+        set_moonraker_manager(previous);
+    }
+};
+
+} // namespace
 
 // ============================================================================
 // Failed connection test names what to check
 // ============================================================================
 
-TEST_CASE_METHOD(LVGLUITestFixture,
+TEST_CASE_METHOD(WizardTransportFixture,
                  "Connection step: a failed test shows the hint for the failure kind",
                  "[wizard][connection][connect_failure]") {
     const auto kind = GENERATE(ConnectFailureKind::Timeout, ConnectFailureKind::Refused,
                                ConnectFailureKind::Unknown);
 
-    helix::test::FakeMoonrakerClient client;
-    ScopedMoonrakerClient installed(&client);
     helix::test::ScopedFakeConnectionTest net;
     net.failure = kind;
 
@@ -619,12 +636,10 @@ void click_test(lv_obj_t* root) {
 
 } // namespace
 
-TEST_CASE_METHOD(LVGLUITestFixture,
+TEST_CASE_METHOD(WizardTransportFixture,
                  "Connection step: nothing on the default port, Moonraker found on port 80",
                  "[wizard][connection][port_fallback]") {
     SavedMoonrakerAddress saved;
-    helix::test::FakeMoonrakerClient client;
-    ScopedMoonrakerClient installed(&client);
     WizardConnectionStep* step = get_wizard_connection_step();
     RestoreDefaultPortField restore{step};
 
@@ -822,11 +837,9 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     lv_subject_copy_string(lv_xml_get_subject(nullptr, "connection_ip"), "127.0.0.1");
 }
 
-TEST_CASE_METHOD(LVGLUITestFixture,
+TEST_CASE_METHOD(WizardTransportFixture,
                  "Connection step: editing the address drops a test still running",
                  "[wizard][connection][port_fallback]") {
-    helix::test::FakeMoonrakerClient client;
-    ScopedMoonrakerClient installed(&client);
     WizardConnectionStep* step = get_wizard_connection_step();
     RestoreDefaultPortField restore{step};
     // A worker that has not run yet when the user types.
@@ -855,12 +868,10 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     lv_subject_copy_string(lv_xml_get_subject(nullptr, "connection_ip"), "127.0.0.1");
 }
 
-TEST_CASE_METHOD(LVGLUITestFixture,
+TEST_CASE_METHOD(WizardTransportFixture,
                  "Connection step: the auto-probe finds Moonraker on 80 and connects there",
                  "[wizard][connection][port_fallback]") {
     SavedMoonrakerAddress saved;
-    helix::test::FakeMoonrakerClient client;
-    ScopedMoonrakerClient installed(&client);
     helix::test::ScopedFakeConnectionTest net;
     WizardConnectionStep* step = get_wizard_connection_step();
     RestoreDefaultPortField restore{step};
@@ -882,11 +893,9 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     CHECK(std::string(lv_textarea_get_text(port_input)) == "80");
 }
 
-TEST_CASE_METHOD(LVGLUITestFixture,
+TEST_CASE_METHOD(WizardTransportFixture,
                  "Connection step: a test that finds nothing leaves the live client connected",
                  "[wizard][connection][connection_test]") {
-    helix::test::FakeMoonrakerClient client;
-    ScopedMoonrakerClient installed(&client);
     helix::test::ScopedFakeConnectionTest net;
     WizardConnectionStep* step = get_wizard_connection_step();
     RestoreDefaultPortField restore{step};
@@ -905,10 +914,9 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     CHECK(client.connect_urls.empty());
 }
 
-TEST_CASE_METHOD(LVGLUITestFixture, "Connection step: leaving the step drops a test still running",
+TEST_CASE_METHOD(WizardTransportFixture,
+                 "Connection step: leaving the step drops a test still running",
                  "[wizard][connection][connection_test]") {
-    helix::test::FakeMoonrakerClient client;
-    ScopedMoonrakerClient installed(&client);
     WizardConnectionStep* step = get_wizard_connection_step();
     RestoreDefaultPortField restore{step};
     std::function<void()> pending;
@@ -955,12 +963,10 @@ struct RestoreApiKey {
 
 } // namespace
 
-TEST_CASE_METHOD(LVGLUITestFixture,
+TEST_CASE_METHOD(WizardTransportFixture,
                  "Connection step: a printer that requires a login asks for its API key",
                  "[wizard][connection][api-key]") {
     SavedMoonrakerAddress saved;
-    helix::test::FakeMoonrakerClient client;
-    ScopedMoonrakerClient installed(&client);
     WizardConnectionStep* step = get_wizard_connection_step();
     RestoreDefaultPortField restore{step};
     RestoreApiKey restore_key;

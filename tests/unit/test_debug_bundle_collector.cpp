@@ -421,6 +421,9 @@ TEST_CASE("DebugBundleCollector: sanitize_value redacts secrets and identifiers"
         {"https://ntfy.sh/my-printer-alerts", "[REDACTED_WEBHOOK]"},
         {"https://maker.ifttt.com/trigger/print_done/with/key/abc123", "[REDACTED_WEBHOOK]"},
         {"ghp_" + std::string(36, 'a'), "[REDACTED_TOKEN]"},
+        {"WiFi password=example & more text", "[REDACTED]"},
+        {"Authorization: Custom example", "[REDACTED]"},
+        {"token count 52", "token count 52"},
         // A mixed-case or non-hex 40-character string is a token, not a git SHA
         {"3E887b9ee0c1d2a4b5f6e7d8c9b0a1f2e3d4c5b6", "[REDACTED_TOKEN]"},
         {"aZ9kQ2mX7pL4vB8nR1tY6wE3uI5oP0sDfGhJkLzx", "[REDACTED_TOKEN]"},
@@ -438,6 +441,7 @@ TEST_CASE("DebugBundleCollector: sanitize_value redacts secrets and identifiers"
     };
     const Inline inline_rows[] = {
         {"notify user@example.com on error", {"user@example.com"}, {"[REDACTED_EMAIL]"}},
+        {"http://user:a@b@host/", {"a@b", "b@host"}, {"[REDACTED_CREDENTIALS]@host"}},
         {"http://admin:s3cret@192.168.1.100:8080/api",
          {"admin", "s3cret"},
          {"[REDACTED_CREDENTIALS]"}},

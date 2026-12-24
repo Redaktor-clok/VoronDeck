@@ -28,6 +28,25 @@ std::string DetectedOperation::display_name() const {
 
 namespace {
 
+// Klipper accepts quoted and escaped comment delimiters in macro arguments.
+std::string_view before_comment(std::string_view line) {
+    char quote = 0;
+    for (size_t i = 0; i < line.size(); ++i) {
+        const char c = line[i];
+        if (c == '\\' && quote != '\'') {
+            ++i;
+        } else if (quote) {
+            if (c == quote)
+                quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == ';' || c == '#') {
+            return line.substr(0, i);
+        }
+    }
+    return line;
+}
+
 /// Extract the first stated numeric value for a parameter key (case-insensitive)
 /// from a whitespace-separated KEY=VALUE token list. Returns 0 when absent or
 /// non-numeric.
@@ -65,12 +84,11 @@ std::string PrintStartCallInfo::with_skip_params(
         return raw_line;
     }
 
-    // Start with the original line, trimmed of trailing whitespace/newlines
-    std::string modified = raw_line;
-    while (!modified.empty() && (modified.back() == '\n' || modified.back() == '\r' ||
-                                 modified.back() == ' ' || modified.back() == '\t')) {
-        modified.pop_back();
-    }
+    // Keep the original gap and comment after the added macro parameters.
+    const std::string_view line(raw_line.data(), raw_line.find_last_not_of(" \t\r\n") + 1);
+    const auto code = before_comment(line);
+    std::string modified(code.substr(0, code.find_last_not_of(" \t") + 1));
+    const auto suffix = line.substr(modified.size());
 
     // Append skip parameters (validated for safe characters)
     for (const auto& [param_name, param_value] : skip_params) {
@@ -90,6 +108,10 @@ std::string PrintStartCallInfo::with_skip_params(
         modified += "=";
         modified += param_value;
     }
+
+    if (!suffix.empty() && (suffix.front() == ';' || suffix.front() == '#'))
+        modified += ' ';
+    modified += suffix;
 
     spdlog::debug("[PrintStartCallInfo] Modified line: {}... -> {}...",
                   raw_line.substr(0, std::min<size_t>(raw_line.size(), 50)),
@@ -234,9 +256,10 @@ template <typename NextLine> ScanResult GCodeOpsDetector::scan_lines(NextLine ne
         }
 
         // Skip comment-only lines and empty lines (but still track byte offset)
-        if (!line.empty() && line[0] != ';') {
+        const size_t first = line.find_first_not_of(" \t\r");
+        if (first != std::string::npos && line[first] != ';' && line[first] != '#') {
             // Check for PRINT_START or START_PRINT macro call (case-insensitive)
-            std::string upper_line = helix::text_io::to_upper(line);
+            std::string upper_line = helix::text_io::to_upper(before_comment(line));
 
             // Capture the PRINT_START call info (first occurrence only)
             if (!result.print_start.found) {

@@ -90,6 +90,11 @@ TEST_CASE("GCodeOpsDetector - Macro call detection", "[gcode][ops]") {
 TEST_CASE("GCodeOpsDetector - START_PRINT parameter detection", "[gcode][ops]") {
     GCodeOpsDetector detector;
 
+    SECTION("Skip settings precede the real start command's comment") {
+        auto call = detector.scan_content(" ; PRINT_START\nSTART_PRINT N=';#';go\n").print_start;
+        CHECK(call.line_number == 2);
+        CHECK(call.with_skip_params({{"SKIP_QGL", "1"}}) == "START_PRINT N=';#' SKIP_QGL=1 ;go");
+    }
     SECTION("Detects FORCE_LEVELING=true") {
         auto result = detector.scan_content(
             "START_PRINT EXTRUDER_TEMP=220 BED_TEMP=60 FORCE_LEVELING=true\n");

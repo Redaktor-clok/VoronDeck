@@ -33,6 +33,8 @@ std::vector<Step*> steps() {
     // Step, crashing (SIGSEGV, vtable jump to heap). The accessors recreate a
     // destroyed singleton on demand, so fetching fresh is always valid + cheap.
     std::vector<Step*> v;
+#if !defined(HELIX_PLATFORM_ESP32)
+    // ESP32 uses the provisioning portal and ships no first-run wizard steps.
     v.reserve(STEP_COUNT);
     v.push_back(get_wizard_touch_calibration_step());          // TouchCalibration = 0
     v.push_back(get_wizard_language_chooser_step());           // Language
@@ -51,6 +53,7 @@ std::vector<Step*> steps() {
     v.push_back(get_wizard_devices_step());
     v.push_back(get_wizard_appearance_step());
     v.push_back(get_wizard_checks_step());
+#endif
     return v;
 }
 
@@ -59,7 +62,8 @@ Step* step_by_id(StepId id) {
     if (i < 0 || i >= STEP_COUNT) {
         return nullptr;
     }
-    return steps()[i];
+    const auto registered = steps();
+    return registered.empty() ? nullptr : registered[i];
 }
 
 StepContext build_context() {
@@ -94,11 +98,16 @@ std::vector<helix::StepSkip> skip_vector(const StepContext& ctx) {
 
 std::vector<helix::StepSkip> short_skip_vector(const StepContext& ctx) {
     std::vector<helix::StepSkip> out;
+    const auto registered = steps();
+    if (registered.empty()) {
+        return out;
+    }
     for (const auto id :
          {StepId::TouchCalibration, StepId::Language, StepId::Wifi, StepId::Connection,
           StepId::Devices, StepId::Appearance, StepId::Checks, StepId::Summary}) {
         // Even a preconfigured printer gets a final review in the short wizard.
-        out.push_back({id, id == StepId::Summary ? false : step_by_id(id)->should_skip(ctx)});
+        auto* step = registered[static_cast<int>(id)];
+        out.push_back({id, id == StepId::Summary ? false : step->should_skip(ctx)});
     }
     return out;
 }

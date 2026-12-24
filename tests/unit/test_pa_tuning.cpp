@@ -106,7 +106,7 @@ TEST_CASE("generated gcode reports layers, heats, and never sets K", "[pa_tuning
     CHECK(gcode.find("G28") != std::string::npos);
     CHECK(gcode.find("; total layer number: 156") != std::string::npos);
     CHECK(gcode.find("; filament_type = PETG") != std::string::npos);
-    // Heat goes off at the end.
+    CHECK(gcode.find("\nM84\n") == std::string::npos);
     CHECK(gcode.rfind("SET_HEATER_TEMPERATURE HEATER=extruder TARGET=0") >
           gcode.rfind("CURRENT_LAYER="));
 }
@@ -481,7 +481,7 @@ TEST_CASE("the tower starts through the start macro and ends through the end mac
     CHECK(gcode.find("SET_HEATER_TEMPERATURE") > gcode.find("PRINT_START"));
     CHECK(gcode.find("M140 S60") > gcode.find("PRINT_START"));
     CHECK(gcode.find("\nPRINT_END\n") != std::string::npos);
-    // The cooldown still follows the end macro.
+    CHECK(gcode.find("\nM84\n") == std::string::npos);
     CHECK(gcode.rfind("TARGET=0") > gcode.find("\nPRINT_END\n"));
 
     SECTION("a macro that takes no temperatures gets the heaters started first") {

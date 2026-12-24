@@ -383,7 +383,7 @@ std::string generate_test_gcode(const TestPrintParams& p) {
     line(fmt::format("SET_HEATER_TEMPERATURE HEATER={} TARGET=0", p.heater));
     line("M140 S0");
     line("M107");
-    line("M84");
+    // A heavy bed may drop when steppers lose power. Leave that to the end macro or idle timeout.
     return out;
 }
 

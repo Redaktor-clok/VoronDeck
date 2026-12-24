@@ -7,14 +7,13 @@
 # delete it and lower the ceiling. The ceiling makes adding an entry fail too:
 # the answer to a new edge is a HELIX_HAS_* guard, a firmware stub, or moving
 # the defining file into app_srcs.txt.
-max-edges: 35
+max-edges: 18
 src/api/wifi_manager.cpp -> src/api/wifi_backend_wpa_supplicant.cpp
 src/application/moonraker_manager.cpp -> src/api/mock_http_file_server.cpp
 src/rendering/gcode_file_modifier.cpp -> src/rendering/gcode_streaming_config.cpp
 src/system/sound_manager.cpp -> src/system/alsa_sound_backend.cpp
 src/system/sound_manager.cpp -> src/system/pwm_sound_backend.cpp
 src/system/sound_manager.cpp -> src/system/sdl_sound_backend.cpp
-src/system/sound_manager.cpp -> src/system/tracker_player.cpp
 src/ui/print_preview_controller.cpp -> src/ui/gcode_viewer_loader.cpp
 src/ui/ui_ams_edit_overlay.cpp -> src/system/label_printer_settings.cpp
 src/ui/ui_gcode_viewer.cpp -> src/rendering/gcode_layer_renderer.cpp
@@ -27,16 +26,3 @@ src/ui/ui_wizard.cpp -> src/ui/ui_wizard_filament_sensor_select.cpp
 src/ui/ui_wizard.cpp -> src/ui/ui_wizard_printer_identify.cpp
 src/ui/ui_wizard.cpp -> src/ui/ui_wizard_touch_calibration.cpp
 src/ui/ui_wizard.cpp -> src/ui/ui_wizard_wifi.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_ams_identify.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_connection.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_fan_select.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_filament_sensor_select.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_heater_select.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_input_shaper.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_language_chooser.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_led_select.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_printer_identify.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_summary.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_telemetry.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_touch_calibration.cpp
-src/ui/wizard_step_registry.cpp -> src/ui/ui_wizard_wifi.cpp

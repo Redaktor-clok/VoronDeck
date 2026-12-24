@@ -325,7 +325,7 @@ class AmsEditOverlay : public OverlayBase {
     std::vector<int> changer_tools_;
     static std::vector<int> changer_tools(const AmsSystemInfo& info) {
         std::vector<int> tools;
-        if (info.type != AmsType::TOOL_CHANGER) {
+        if (!is_tool_changer(info.type)) {
             return tools;
         }
         const auto& map = info.tool_to_slot_map;

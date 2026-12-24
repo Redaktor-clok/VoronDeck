@@ -115,9 +115,16 @@ class AmsDeviceOperationsOverlay : public OverlayBase {
         refresh();
     }
 
-    /// Abort a pending unload->enable bypass chain when this surface goes away,
-    /// matching BypassWidget::detach() and AmsOperationSidebar::cleanup(): the
-    /// controller's self-observer must not fire an enable nobody is waiting on.
+    // Only a pop dismisses this overlay. A child panel may cover it during unload.
+    bool destroy_on_close() const override {
+        return true;
+    }
+
+    void on_dismissed() override {
+        // Teardown drains queued backend events before on_ui_destroyed().
+        bypass_toggle_.cancel_pending();
+    }
+
     void on_ui_destroyed() override;
 
   private:

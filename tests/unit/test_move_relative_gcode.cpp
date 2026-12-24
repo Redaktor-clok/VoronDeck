@@ -291,37 +291,35 @@ std::vector<double> gcode_format_values() {
     return v;
 }
 
+std::string fixed_trimmed(double v) {
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(6) << v;
+    std::string s = ss.str();
+    s.erase(s.find_last_not_of('0') + 1);
+    if (!s.empty() && s.back() == '.') {
+        s.pop_back();
+    }
+    return s;
+}
+
 } // namespace
 
-// The single-axis generators print numbers the way ostream's default (%g, 6
-// significant digits) does, including the switch to exponent form.
-TEST_CASE("generate_absolute_move_gcode(axis): %g number bytes", "[motion][gcode]") {
-    CHECK(MoonrakerMotionAPI::generate_absolute_move_gcode('z', 1e-5, 0.0) == "G90\nG0 Z1e-05");
+TEST_CASE("generate_absolute_move_gcode(axis): plain decimal values", "[motion][gcode]") {
+    CHECK(MoonrakerMotionAPI::generate_absolute_move_gcode('z', 1e-5, 0.0) == "G90\nG0 Z0.00001");
     CHECK(MoonrakerMotionAPI::generate_absolute_move_gcode('x', 1234567.0, 6000.0) ==
-          "G90\nG0 X1.23457e+06 F6000");
+          "G90\nG0 X1234567 F6000");
     CHECK(MoonrakerMotionAPI::generate_absolute_move_gcode('y', -0.5, 1500.5) ==
           "G90\nG0 Y-0.5 F1500.5");
 
     for (double v : gcode_format_values()) {
-        std::ostringstream ref;
-        ref << "G90\nG0 X" << v << " F" << 3000.25;
         INFO("value=" << v);
-        CHECK(MoonrakerMotionAPI::generate_absolute_move_gcode('x', v, 3000.25) == ref.str());
+        CHECK(MoonrakerMotionAPI::generate_absolute_move_gcode('x', v, 3000.25) ==
+              "G90\nG0 X" + fixed_trimmed(v) + " F3000.25");
     }
 }
 
 // The multi-axis generators print fixed six decimals with trailing zeros trimmed.
 TEST_CASE("generate_relative_move_gcode: fixed-trimmed number bytes", "[motion][gcode]") {
-    auto fixed_trimmed = [](double v) {
-        std::ostringstream ss;
-        ss << std::fixed << std::setprecision(6) << v;
-        std::string s = ss.str();
-        s.erase(s.find_last_not_of('0') + 1);
-        if (!s.empty() && s.back() == '.') {
-            s.pop_back();
-        }
-        return s;
-    };
     for (double v : gcode_format_values()) {
         if (std::abs(v) <= helix::AxisMove::kEpsilonMm) {
             continue;

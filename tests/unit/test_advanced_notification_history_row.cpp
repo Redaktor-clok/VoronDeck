@@ -3,10 +3,7 @@
 
 /**
  * @file test_advanced_notification_history_row.cpp
- * @brief The Advanced panel's Notification History row is the way into
- *        notification history when the home screen carries no bell widget.
- *
- * History stays reachable from More regardless of the editable home layout.
+ * @brief Notification history stays reachable from More with any home layout.
  */
 
 #include "ui_panel_advanced.h"
@@ -38,9 +35,10 @@ bool bell_placed() {
     return PanelWidgetManager::instance().get_widget_config("home").is_placed("notifications");
 }
 
-/// A two-page home layout with @p second_page_widgets on the second page.
+/// Config v24+ requires a grid signature for widgets positioned in tracks.
 nlohmann::json home_layout(nlohmann::json second_page_widgets) {
-    return {{"main_page_index", 0},
+    return {{"grid", "12x8"},
+            {"main_page_index", 0},
             {"next_page_id", 2},
             {"pages",
              {{{"id", "main"}, {"widgets", nlohmann::json::array()}},
@@ -117,8 +115,10 @@ TEST_CASE_METHOD(NotificationRowFixture,
 
     SECTION("re-adding the bell keeps the row available on the next activation") {
         home.set(home_layout(nlohmann::json::array({bell(false, 0, 0)})));
+        REQUIRE_FALSE(bell_placed());
         REQUIRE_FALSE(row_hidden_after_activate());
         home.set(home_layout(nlohmann::json::array({bell(true, 0, 0)})));
+        REQUIRE(bell_placed());
         CHECK_FALSE(row_hidden_after_activate());
     }
 }

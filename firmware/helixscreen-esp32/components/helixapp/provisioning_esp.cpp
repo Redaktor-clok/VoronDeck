@@ -238,7 +238,8 @@ void hide_instructions_modal() {
 // ---------------------------------------------------------------------------
 
 std::vector<std::string> scan_networks_bounded(std::shared_ptr<helix::WiFiManager> wifi) {
-    constexpr int kScanWaitMs = 3000;
+    // A K-Touch scan with the setup AP active can take 3.2 s. Stop waiting on completion.
+    constexpr int kScanWaitMs = 10000;
     constexpr int kScanPollMs = 200;
     constexpr int kStopScanWaitMs = 3000;
 

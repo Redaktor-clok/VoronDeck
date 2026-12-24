@@ -789,6 +789,9 @@ bool DebugBundleCollector::is_sensitive_key(const std::string& key) {
 
     // Klipper's `webhooks` object is klippy state and state_message, not a
     // notification URL; webhook URLs are caught by value in sanitize_value().
+    if (lower_key == "pwd" || lower_key == "passphrase" || lower_key == "psk" ||
+        lower_key == "lancode" || lower_key == "pin_hash")
+        return true;
     if (lower_key == "webhooks")
         return false;
 
@@ -830,10 +833,19 @@ std::string DebugBundleCollector::sanitize_value(const std::string& value) {
             return "[REDACTED_TOKEN]";
         }
 
+        // A log line may contain an unquoted secret with spaces or '&'. Guessing
+        // where it ends can expose the suffix, so drop the affected value.
+        static const helix::Regex credential_re(
+            R"(\b(?:password|passwd|pwd|passphrase|psk|secret|api[_-]?key|pin_hash|userpass|)"
+            R"(lancode|printerserialnumber|authorization|(?:access[_-]?)?token)["']?\s*[:=]|\bbearer\s+\S)",
+            helix::Regex::ICase);
+        if (!credential_re.ok() || helix::regex_search(value, credential_re)) {
+            return "[REDACTED]";
+        }
         std::string result = value;
 
         // Redact URL credentials: ://user:pass@ -> ://[REDACTED_CREDENTIALS]@
-        static const helix::Regex cred_url_re(R"(://[^@/\s]+:[^@/\s]+@)");
+        static const helix::Regex cred_url_re(R"(://[^@/\s:]+:[^/\s]+@)");
         result = helix::regex_replace(result, cred_url_re, "://[REDACTED_CREDENTIALS]@");
 
         // Redact email addresses. The last label must be alphabetic, because a

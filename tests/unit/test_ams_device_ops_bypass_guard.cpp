@@ -111,12 +111,7 @@ class GatedBackendMock : public helix::test::ChainingMockBackend {
     bool gate_open_ = true;
 };
 
-/// Build the overlay through show() (the production path: create, refresh from
-/// the backend, register with NavigationManager, push) and hand back the switch.
-///
-/// The overlay is a process-lifetime singleton whose widgets belong to whichever
-/// test screen built it, so every case drops the previous instance first — same
-/// discipline as test_ams_env_overlay_unit_binding.cpp.
+/// Each test screen gets a fresh overlay singleton.
 class DeviceOpsBypassFixture : public LVGLUITestFixture {
   public:
     GatedBackendMock* backend = nullptr;
@@ -170,7 +165,9 @@ class DeviceOpsBypassFixture : public LVGLUITestFixture {
 
     ~DeviceOpsBypassFixture() override {
         action_recorder_.reset();
-        NavigationManager::instance().go_back();
+        if (get_ams_device_operations_overlay().get_root()) {
+            NavigationManager::instance().go_back();
+        }
         settle();
         if (backend) {
             backend->open_gate();
@@ -303,11 +300,8 @@ TEST_CASE_METHOD(DeviceOpsBypassFixture,
 TEST_CASE_METHOD(DeviceOpsBypassFixture,
                  "Device Operations bypass switch unloads the lane before enabling",
                  "[ui_integration][ams][bypass-device-ops]") {
-    // The mock boots with slot 0 loaded, and its enable_bypass() has no
-    // filament-loaded refusal of its own — the same shape as AD5X IFS. Pre-fix
-    // the tap below enabled bypass on the spot and left this lane's filament
-    // stranded behind the external feed, which is what the #1229 chaining
-    // discipline exists to prevent.
+    const bool dismiss = GENERATE(false, true);
+    CAPTURE(dismiss);
     REQUIRE(backend->get_system_info().filament_loaded);
     REQUIRE(backend->get_slot_info(0).status == SlotStatus::LOADED);
 
@@ -315,20 +309,24 @@ TEST_CASE_METHOD(DeviceOpsBypassFixture,
     backend->close_gate();
     tap(toggle);
 
-    // The handler syncs AmsState right after dispatching the unload; with the
-    // operation thread parked, that sync can only read UNLOADING. This pins the
-    // gate itself: without it the assertion below is a coin toss.
     REQUIRE(lv_subject_get_int(AmsState::instance().get_ams_action_subject()) ==
             static_cast<int>(AmsAction::UNLOADING));
+    if (dismiss) {
+        NavigationManager::instance().go_back();
+        settle();
+        REQUIRE(wait_until([] { return !get_ams_device_operations_overlay().get_root(); }));
+    }
 
     backend->open_gate();
     backend->wait_for_operation_thread();
     settle();
 
-    // THE REGRESSION ASSERTION: the lane was unloaded on the way in. A direct
-    // enable_bypass() leaves slot 0 LOADED while current_slot flips to -2 —
-    // filament in a lane the firmware no longer feeds from.
+    // Closing cancels only the follow-up. The lane still finishes unloading.
     CHECK(backend->get_slot_info(0).status == SlotStatus::AVAILABLE);
+    if (dismiss) {
+        CHECK_FALSE(backend->is_bypass_active());
+        return;
+    }
 
     // ...and the chain still finishes the job the user asked for, driven by the
     // controller's own observer off the real backend events.
