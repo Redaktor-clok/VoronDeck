@@ -324,7 +324,6 @@ void PrintStatusWidget::attach(lv_obj_t* widget_obj, lv_obj_t* parent_screen) {
                 self->check_and_show_idle_runout_modal();
             } else {
                 self->runout_modal_shown_ = false;
-                self->saw_filament_present_ = true;
             }
         },
         fsm.subjects_lifetime());
@@ -1285,17 +1284,8 @@ void PrintStatusWidget::check_and_show_idle_runout_modal() {
     // have happened. An empty sensor found on arrival is the case worth raising:
     // that operator may not know, and Load is what they need.
     // (prestonbrown/helixscreen#1497)
-    if (saw_filament_present_) {
-        spdlog::debug("[PrintStatusWidget] Filament left the sensor while idle - no dialog");
-        return;
-    }
-
-    // Verify actual sensor state. Use has_real_runout() (not has_any_runout())
-    // so a runout sensor on an intentionally-empty / never-loaded AMS lane does
-    // NOT raise the idle modal — e.g. a multi-color print using heads 0+2 with
-    // head 1 left empty. A lane that was loaded and lost filament mid-use still
-    // counts as a real runout. (Snapmaker U1 false-alarm fix.)
-    if (!fsm.has_real_runout()) {
+    // Ask per sensor. A reconnect invalidates readings even if this card survives it.
+    if (!fsm.real_runout_lane(/*idle_prompt=*/true)) {
         spdlog::debug("[PrintStatusWidget] No real runout detected - skipping modal");
         return;
     }
@@ -1409,7 +1399,8 @@ void PrintStatusWidget::dispatch_load() {
     // This dialog has no slot picker: an idle runout names its head, and with
     // no lane named the backend's active slot is the target.
     const int slot = helix::ui::runout_target_slot(
-        backend, helix::FilamentSensorManager::instance().real_runout_lane(), /*load=*/true);
+        backend, helix::FilamentSensorManager::instance().real_runout_lane(/*idle_prompt=*/true),
+        /*load=*/true);
     helix::ui::execute_filament_load(backend, slot, "[PrintStatusWidget]");
 }
 

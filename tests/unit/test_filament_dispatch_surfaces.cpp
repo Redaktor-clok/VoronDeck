@@ -283,52 +283,24 @@ TEST_CASE_METHOD(DispatchSurfaceFixture,
     CHECK(ran);
 }
 
-TEST_CASE_METHOD(DispatchSurfaceFixture, "A pending filament macro respects the live print state",
-                 "[filament][dispatch][wiring][print]") {
+TEST_CASE_METHOD(DispatchSurfaceFixture,
+                 "A pending filament macro respects the live print state and mounted tool",
+                 "[filament][dispatch][wiring][tool][print]") {
     const bool load = GENERATE(false, true);
     const bool during_hook = GENERATE(false, true);
-    const auto now = GENERATE(PrintState::Paused, PrintState::Preparing, PrintState::Printing);
+    enum class Change { None, Tool, Paused, Preparing, Printing };
+    const auto change =
+        GENERATE(Change::None, Change::Tool, Change::Paused, Change::Preparing, Change::Printing);
+    CAPTURE(load, during_hook, static_cast<int>(change));
     configure_filament_macros();
     get_printer_state().init_subjects(false);
     auto* lifecycle = get_printer_state().print_state().get_print_lifecycle_subject();
     const int initial = lv_subject_get_int(lifecycle);
     helix::ScopeExit restore([=]() { lv_subject_set_int(lifecycle, initial); });
-    lv_subject_set_int(lifecycle, static_cast<int>(PrintState::Paused));
-    helix::ui::FilamentOpSurface surface;
-    surface.param_policy = ParamPolicy::Prompt;
-    bool hook_ran = false;
-    surface.before_macro = [&](helix::SharedCallback<void()> send,
-                               helix::SharedCallback<void(const MoonrakerError&)>) {
-        hook_ran = true;
-        if (during_hook) {
-            lv_subject_set_int(lifecycle, static_cast<int>(now));
-        }
-        send();
+    const auto state = [=](PrintState value) {
+        lv_subject_set_int(lifecycle, static_cast<int>(value));
     };
-    if (load) {
-        helix::ui::execute_filament_load(nullptr, 0, surface);
-    } else {
-        helix::ui::execute_filament_unload(nullptr, 0, true, surface);
-    }
-    REQUIRE(pending_execute);
-    if (!during_hook) {
-        lv_subject_set_int(lifecycle, static_cast<int>(now));
-    }
-    pending_execute({});
-    helix::ui::UpdateQueue::instance().drain();
-    CHECK(hook_ran == (during_hook || now == PrintState::Paused));
-    CHECK(gcode_sent_containing(load ? "LOAD_FILAMENT" : "UNLOAD_FILAMENT") ==
-          (now == PrintState::Paused));
-}
-
-TEST_CASE_METHOD(DispatchSurfaceFixture, "Filament macros check the mounted tool at send time",
-                 "[filament][dispatch][wiring][tool]") {
-    const bool load = GENERATE(false, true);
-    enum class ToolChange { None, DuringPrompt, DuringHoming };
-    const auto change =
-        GENERATE(ToolChange::None, ToolChange::DuringPrompt, ToolChange::DuringHoming);
-    CAPTURE(load, static_cast<int>(change));
-    configure_filament_macros();
+    state(change == Change::None || change == Change::Tool ? PrintState::Idle : PrintState::Paused);
     auto& tools = helix::ToolState::instance();
     tools.init_subjects(false);
     helix::ScopeExit cleanup([&tools]() { tools.deinit_subjects(); });
@@ -341,11 +313,20 @@ TEST_CASE_METHOD(DispatchSurfaceFixture, "Filament macros check the mounted tool
     helix::ui::FilamentOpSurface surface;
     surface.expected_tool = 0;
     surface.param_policy = ParamPolicy::Prompt;
+    const auto update = [&]() {
+        if (change == Change::Tool)
+            tools.set_backend_active_tool(1);
+        if (change == Change::Preparing)
+            state(PrintState::Preparing);
+        if (change == Change::Printing)
+            state(PrintState::Printing);
+    };
+    bool hook_ran = false;
     surface.before_macro = [&](helix::SharedCallback<void()> send,
                                helix::SharedCallback<void(const MoonrakerError&)>) {
-        if (change == ToolChange::DuringHoming) {
-            tools.set_backend_active_tool(1);
-        }
+        hook_ran = true;
+        if (during_hook)
+            update();
         send();
     };
     if (load) {
@@ -354,13 +335,13 @@ TEST_CASE_METHOD(DispatchSurfaceFixture, "Filament macros check the mounted tool
         helix::ui::execute_filament_unload(nullptr, 0, true, surface);
     }
     REQUIRE(pending_execute);
-    if (change == ToolChange::DuringPrompt) {
-        tools.set_backend_active_tool(1);
-    }
+    if (!during_hook)
+        update();
     pending_execute({});
     helix::ui::UpdateQueue::instance().drain();
-    CHECK(gcode_sent_containing(load ? "LOAD_FILAMENT" : "UNLOAD_FILAMENT") ==
-          (change == ToolChange::None));
+    const bool allowed = change == Change::None || change == Change::Paused;
+    CHECK(hook_ran == (during_hook || allowed));
+    CHECK(gcode_sent_containing(load ? "LOAD_FILAMENT" : "UNLOAD_FILAMENT") == allowed);
 }
 
 TEST_CASE_METHOD(DispatchSurfaceFixture,

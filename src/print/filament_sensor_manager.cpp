@@ -166,7 +166,8 @@ void FilamentSensorManager::on_discovered(const PrinterDiscovery& /*hw*/) {
     for (auto& sensor : entries_locked()) {
         now.insert(sensor.klipper_name);
         // Values kept across a reconnect are a baseline, not a report.
-        readings_[sensor.klipper_name].reported = false;
+        auto& reading = readings_[sensor.klipper_name];
+        reading.reported = reading.presence_known = reading.seen_loaded = false;
 
         // Auto-assign RUNOUT role if sensor name suggests it's a runout sensor
         // (e.g., "runout", "fsensor_runout", "runout_sensor"), only to a name
@@ -508,7 +509,7 @@ bool FilamentSensorManager::has_real_runout() const {
     return real_runout_lane().has_value();
 }
 
-std::optional<int> FilamentSensorManager::real_runout_lane() const {
+std::optional<int> FilamentSensorManager::real_runout_lane(bool idle_prompt) const {
     // Snapshot the sensors that report no filament, then release the mutex before
     // asking AmsState anything. AmsState calls into this class from under its own
     // recursive lock, so taking its lock from inside ours closes an ABBA cycle
@@ -537,6 +538,8 @@ std::optional<int> FilamentSensorManager::real_runout_lane() const {
             if (!st || !st->available || st->filament_detected) {
                 continue; // sensor present and filament detected -> not a runout
             }
+            if (idle_prompt && (!st->presence_known || st->seen_loaded))
+                continue;
             candidates.push_back({sensor.display_name, filament_role(sensor),
                                   lane_index_for_sensor(sensor), !st->enabled});
         }
@@ -989,6 +992,8 @@ void FilamentSensorManager::update_from_status(const json& status) {
             if (auto it = sensor_data.find("filament_detected");
                 it != sensor_data.end() && it->is_boolean()) {
                 state.filament_detected = it->get<bool>();
+                state.presence_known = true;
+                state.seen_loaded |= state.filament_detected;
             }
 
             // Firmware enabled flag: switch AND motion sensors both report it

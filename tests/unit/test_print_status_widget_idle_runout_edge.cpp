@@ -161,53 +161,34 @@ class IdleRunoutEdgeFixture : public LVGLTestFixture {
 
 } // namespace
 
-TEST_CASE_METHOD(IdleRunoutEdgeFixture,
-                 "Filament pulled out while idle raises no runout dialog (1497)",
+TEST_CASE_METHOD(IdleRunoutEdgeFixture, "Idle runout follows readings since discovery",
                  "[print_status_widget][runout][1497]") {
-    set_filament(true);
-
-    PrintStatusWidget widget;
-    widget.attach(create_mock_tree(), test_screen());
-    settle();
-    REQUIRE_FALSE(PrintStatusWidgetTestAccess::runout_modal_shown(widget));
-
-    // The operator pulls the filament out to change spools.
-    set_filament(false);
-    REQUIRE(FilamentSensorManager::instance().has_real_runout());
-
-    CHECK_FALSE(PrintStatusWidgetTestAccess::runout_modal_shown(widget));
-}
-
-TEST_CASE_METHOD(IdleRunoutEdgeFixture, "An empty sensor found on arrival still offers Load",
-                 "[print_status_widget][runout][1497]") {
-    // Non-vacuity: the case above asserts an absence, and would pass just as well
-    // against a widget that can never raise the dialog at all. This is the same
-    // fixture, the same sensor and the same idle state, differing only in whether
-    // the widget watched the filament leave.
-    set_filament(false);
+    enum class Scenario { Empty, Pull, BeforeReading, RemovedOffline, PullAfterReconnect };
+    const auto scenario = GENERATE(Scenario::Empty, Scenario::Pull, Scenario::BeforeReading,
+                                   Scenario::RemovedOffline, Scenario::PullAfterReconnect);
+    CAPTURE(static_cast<int>(scenario));
+    if (scenario != Scenario::BeforeReading)
+        set_filament(scenario != Scenario::Empty);
     REQUIRE(get_printer_state().print_state().get_print_lifecycle() == PrintState::Idle);
-
     PrintStatusWidget widget;
     widget.attach(create_mock_tree(), test_screen());
     settle();
+    const auto shown = [&] { return PrintStatusWidgetTestAccess::runout_modal_shown(widget); };
+    REQUIRE(shown() == (scenario == Scenario::Empty));
+    if (scenario == Scenario::Empty)
+        return;
 
-    CHECK(PrintStatusWidgetTestAccess::runout_modal_shown(widget));
-}
-
-TEST_CASE_METHOD(IdleRunoutEdgeFixture, "Reloading and pulling again stays quiet",
-                 "[print_status_widget][runout][1497]") {
-    // The reproduction in the report: a loose piece of filament pushed through
-    // the sensor and drawn back out, repeatedly. Each removal is its own edge and
-    // clears the one-shot that would otherwise mask the second one.
-    set_filament(true);
-
-    PrintStatusWidget widget;
-    widget.attach(create_mock_tree(), test_screen());
-    settle();
-
+    auto& fsm = FilamentSensorManager::instance();
+    if (scenario == Scenario::RemovedOffline || scenario == Scenario::PullAfterReconnect) {
+        discover_filament_sensors(fsm, {SENSOR});
+        fsm.set_role(SENSOR, static_cast<uint8_t>(FilamentSensorRole::RUNOUT));
+    }
+    if (scenario == Scenario::BeforeReading || scenario == Scenario::PullAfterReconnect)
+        set_filament(true);
     for (int cycle = 0; cycle < 3; ++cycle) {
         set_filament(false);
-        CHECK_FALSE(PrintStatusWidgetTestAccess::runout_modal_shown(widget));
+        REQUIRE(fsm.has_real_runout());
+        CHECK(shown() == (scenario == Scenario::RemovedOffline && cycle == 0));
         set_filament(true);
     }
 }

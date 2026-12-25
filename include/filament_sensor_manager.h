@@ -250,7 +250,8 @@ class FilamentSensorManager : public sensors::SensorManager {
      * -1 when the runout is real but its sensor maps to no lane (a plain
      * toolhead or extruder sensor).
      */
-    [[nodiscard]] std::optional<int> real_runout_lane() const;
+    /// For an idle prompt, ignore sensors emptied by hand since discovery.
+    [[nodiscard]] std::optional<int> real_runout_lane(bool idle_prompt = false) const;
 
     /**
      * @brief Find required tools whose mapped AMS lane is genuinely empty.

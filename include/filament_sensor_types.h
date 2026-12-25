@@ -78,11 +78,13 @@ struct FilamentSensorConfig {
  * from its last reading.
  */
 struct FilamentSensorState {
-    bool filament_detected; ///< Whether filament is currently detected
-    bool enabled;           ///< Klipper-level enabled state (motion sensors)
-    int detection_count;    ///< Motion sensors: cumulative detection events
-    bool available;         ///< Whether the sensor exists in current Klipper config
-    bool reported;          ///< A status frame for it has arrived since discovery
+    bool filament_detected;      ///< Whether filament is currently detected
+    bool enabled;                ///< Klipper-level enabled state (motion sensors)
+    int detection_count;         ///< Motion sensors: cumulative detection events
+    bool available;              ///< Whether the sensor exists in current Klipper config
+    bool reported;               ///< A status frame for it has arrived since discovery
+    bool presence_known = false; ///< Received filament_detected since discovery
+    bool seen_loaded = false;    ///< A real reading showed filament during this session
 
     FilamentSensorState()
         : filament_detected(true), enabled(true), detection_count(0), available(false),
