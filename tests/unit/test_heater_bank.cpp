@@ -266,6 +266,8 @@ TEST_CASE_METHOD(LVGLUITestFixture, "iHeater air and target update separately fr
     CHECK(label("heater_bank_value") == "42\u00b0");
     CHECK(lv_subject_get_int(lv_xml_get_subject(nullptr, "heater_bank_4_target")) == 500);
     temps.update_from_status({{"gcode_macro CHAMBER_VARS", {{"chamber_target", 0}}}});
+    CHECK(lv_subject_get_int(temps.get_chamber_target_subject()) == 0);
+    process_lvgl(20);
     CHECK(lv_subject_get_int(lv_xml_get_subject(nullptr, "heater_bank_4_target")) == 0);
     CHECK(label("heater_bank_value") == "42\u00b0");
     tile.detach_tile();
