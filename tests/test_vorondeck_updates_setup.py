@@ -178,6 +178,27 @@ class UpdaterSetupTest(unittest.TestCase):
             with patch.object(updater_module, 'urlopen', side_effect=responses(components, versions, failed)):
                 self.assertEqual(updater_module.probe_loaded(7125), expected)
 
+    def test_service_visibility_is_independent_of_updater(self):
+        for services, expected in [(['vorondeck'], True), (['other'], False),
+                                   ([], False), ('vorondeck', None), (None, None)]:
+            result = {'system_info': {'available_services': services}}
+            reply = io.BytesIO(json.dumps({'result': result}).encode())
+            with patch.object(updater_module, 'urlopen', return_value=reply) as get:
+                self.assertIs(updater_module.service_visible(7126), expected)
+                self.assertEqual(get.call_args.args[0], 'http://127.0.0.1:7126/machine/system_info')
+        with patch.object(updater_module, 'urlopen', side_effect=OSError()):
+            self.assertIsNone(updater_module.service_visible(7126))
+
+    def test_rollback_reports_component_failure_and_keeps_settings(self):
+        before = self.main.read_bytes(), self.allowlist.read_bytes()
+        info = {'components': [], 'failed_components': ['vorondeck_update']}
+        with patch.object(updater_module, 'urlopen', return_value=io.BytesIO(
+                json.dumps({'result': info}).encode())):
+            with self.assertRaisesRegex(RuntimeError, 'vorondeck_update'):
+                self.install(attempts=1, probe=None)
+        self.assertEqual(before, (self.main.read_bytes(), self.allowlist.read_bytes()))
+        self.assertFalse(self.module.is_symlink())
+
 
 if __name__ == '__main__':
     unittest.main()

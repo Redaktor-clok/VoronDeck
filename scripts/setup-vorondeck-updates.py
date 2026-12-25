@@ -59,19 +59,45 @@ def _write(path, state):
         temp.unlink(missing_ok=True)
 
 
-def probe_loaded(port):
-    """Read only local Moonraker state; never request an update or refresh."""
-    def get(endpoint):
-        with urlopen(f'http://127.0.0.1:{port}/{endpoint}', timeout=3) as response:
-            return json.load(response)['result']
+def _read_result(port, endpoint):
+    with urlopen(f'http://127.0.0.1:{port}/{endpoint}', timeout=3) as response:
+        result = json.load(response)['result']
+    if not isinstance(result, dict):
+        raise ValueError('Invalid Moonraker response')
+    return result
+
+
+def service_visible(port):
+    """Distinguish a missing service from an unavailable service list."""
     try:
-        info = get('server/info')
-        status = get('machine/update/status')
-        return ('vorondeck_update' in info.get('components', [])
-                and 'vorondeck_update' not in info.get('failed_components', [])
-                and status.get('version_info', {}).get('vorondeck', {}).get('vorondeck_test_updates') is True)
+        info = _read_result(port, 'machine/system_info').get('system_info')
+        services = info.get('available_services') if isinstance(info, dict) else None
+        return 'vorondeck' in services if isinstance(services, list) else None
     except (OSError, ValueError, KeyError, TypeError):
-        return False
+        return None
+
+
+def _probe_error(port):
+    """Read only local Moonraker state; never request an update or refresh."""
+    endpoint = 'server/info'
+    try:
+        info = _read_result(port, endpoint)
+        if 'vorondeck_update' in info.get('failed_components', []):
+            return 'Moonraker failed to load vorondeck_update. Check moonraker.log.'
+        if 'vorondeck_update' not in info.get('components', []):
+            return 'Missing vorondeck_update. Check the VoronDeck-updates.conf include in moonraker.conf.'
+        endpoint = 'machine/update/status'
+        versions = _read_result(port, endpoint).get('version_info')
+        updater = versions.get('vorondeck') if isinstance(versions, dict) else None
+        if not isinstance(updater, dict) or updater.get('vorondeck_test_updates') is not True:
+            return 'Missing or outdated vorondeck entry in /machine/update/status.'
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return 'Cannot read Moonraker /' + endpoint + '.'
+
+
+def probe_loaded(port):
+    return _probe_error(port) is None
 
 
 def setup(root_repo, base, config_dir, services, idle_check, channel='beta', port=7125,
@@ -133,8 +159,7 @@ def setup(root_repo, base, config_dir, services, idle_check, channel='beta', por
         allowlist: ('file', allowed, previous[allowlist][2] or 0o600),
     }
     changed = [path for path in wanted if previous[path] != wanted[path]]
-    probe = probe or probe_loaded
-    if not changed and probe(port):
+    if not changed and (probe or probe_loaded)(port):
         return None
     idle_check()
     backups = _safe(base / 'backups', home)
@@ -167,11 +192,15 @@ def setup(root_repo, base, config_dir, services, idle_check, channel='beta', por
         restart_attempted = True
         services.action('restart', 'moonraker')
         for attempt in range(attempts):
-            if probe(port):
+            if probe is None:
+                problem = _probe_error(port)
+            else:
+                problem = None if probe(port) else 'Moonraker did not load the VoronDeck updater.'
+            if not problem:
                 return backup
             if attempt + 1 < attempts:
                 sleep(1)
-        raise RuntimeError('Moonraker did not load the VoronDeck updater')
+        raise RuntimeError(problem)
     except BaseException as error:
         failures = []
         for path in reversed(written):
@@ -186,4 +215,4 @@ def setup(root_repo, base, config_dir, services, idle_check, channel='beta', por
             except Exception:
                 failures.append('Moonraker restart')
         details = ' Rollback incomplete: ' + ', '.join(failures) if failures else ' Previous configuration restored.'
-        raise RuntimeError('VoronDeck updater setup failed.' + details + ' Backup: ' + str(backup)) from error
+        raise RuntimeError('VoronDeck updater setup failed. ' + str(error) + details + ' Backup: ' + str(backup)) from error

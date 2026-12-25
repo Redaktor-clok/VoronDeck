@@ -200,6 +200,14 @@ class Services:
             result = subprocess.run(['systemctl', 'is-enabled', name + '.service'],
                                     capture_output=True, text=True, timeout=15)
             state = result.stdout.strip()
+            # Older systemd versions report unknown units only on stderr.
+            # Confirm absence independently without parsing localized errors.
+            if not state and result.returncode:
+                load = subprocess.run(['systemctl', 'show', name + '.service',
+                                       '--property=LoadState', '--value'],
+                                      capture_output=True, text=True, timeout=15)
+                if load.returncode == 0 and load.stdout.strip() == 'not-found':
+                    return 'not-found'
             if state not in ('enabled', 'disabled', 'not-found', 'static', 'masked'):
                 raise ValueError('Unsupported service enable state: ' + name + ': ' + state)
             return state
@@ -589,6 +597,7 @@ def main():
         print(tr('Active screens:'), ', '.join(active) or tr('none'))
         print(tr('Existing screen files are kept. Boot services change only with --autostart.'))
         if input(tr('Switch to VoronDeck now? [y/N] ')).lower() != 'y':
+            print(tr('Switch cancelled. The package was staged. Services and Moonraker were not changed.'))
             return
         run('sudo', '-v')
         backup = activate_release(services, base, config, destination, payload, service,
@@ -604,8 +613,14 @@ def main():
             updates_backup = setup_module.setup(Path(__file__).resolve().parents[1], base, config,
                 services, idle_check, channel=package_channel, port=args.moonraker_port)
         except Exception as error:
-            raise RuntimeError('VoronDeck is installed, but automatic updates setup failed. ' + str(error)) from error
+            raise RuntimeError(tr('VoronDeck is installed, but Moonraker registration failed. ') + str(error)) from error
         print(tr('VoronDeck updates connected to Moonraker; channel:'), package_channel)
+        if services.kind == 'systemd':
+            visible = setup_module.service_visible(args.moonraker_port)
+            if visible is False:
+                print(tr('Moonraker does not list vorondeck. Check moonraker.asvc in its active data directory.'), file=sys.stderr)
+            elif visible is None:
+                print(tr('Could not verify the service list in Moonraker (/machine/system_info).'), file=sys.stderr)
         if updates_backup:
             print(tr('Update configuration backup:'), updates_backup)
 

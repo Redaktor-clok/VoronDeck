@@ -24,6 +24,22 @@ spec_boot.loader.exec_module(bootstrap)
 
 
 class DistributionTests(unittest.TestCase):
+    def test_empty_is_enabled_needs_confirmed_missing_unit(self):
+        manager = installer.Services('systemd')
+        missing = subprocess.CompletedProcess([], 1, '', 'Unit not found')
+        for code, output, accepted in [(0, 'not-found\n', True), (0, 'loaded\n', False),
+                                        (1, '', False), (1, 'not-found\n', False)]:
+            with self.subTest(code=code, output=output), patch.object(
+                    installer.subprocess, 'run', side_effect=[
+                        missing, subprocess.CompletedProcess([], code, output, '')]) as command:
+                if accepted:
+                    self.assertEqual(manager.boot_state('vorondeck'), 'not-found')
+                else:
+                    with self.assertRaises(ValueError):
+                        manager.boot_state('vorondeck')
+                self.assertEqual(command.call_args.args[0],
+                                 ['systemctl', 'show', 'vorondeck.service', '--property=LoadState', '--value'])
+
     def bundle(self, folder, *, version='0.1.0-beta.1', arch='x86_64', member=None, symlink=False, duplicate=False, bad_hash=False, plugin_machine=None):
         elf = bytearray(64)
         elf[:6] = b'\x7fELF\x02\x01'
