@@ -2566,9 +2566,11 @@
   <translation tag="Nozzle Temps" it="Temp. ugelli"/>
   <translation tag="Nozzle clean complete" it="Pulizia ugello completata"/>
   <translation tag="Nozzle clog detected" it="Rilevata ostruzione dell&apos;ugello"/>
+  <translation tag="Nozzle diameter" it="Diametro dell’ugello"/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" it="L&apos;ugello non ha raggiunto {}°C — {} annullato"/>
   <translation tag="Nozzle interval" it="Intervallo ugello"/>
   <translation tag="Nozzle min cannot exceed max" it="Il minimo dell’ugello non può superare il massimo"/>
+  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." it="La scelta viene salvata solo su questo schermo. Le impostazioni di Klipper restano invariate."/>
   <translation tag="Nozzle target set to {}°C" it="Obiettivo ugello impostato a {}°C"/>
   <translation tag="Nozzle temp must be 100-%d°C" it="La temperatura dell’ugello deve essere 100-%d°C"/>
   <translation tag="Nozzle, bed, and chamber in one widget" it="Ugello, piano e camera in un widget"/>

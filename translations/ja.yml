@@ -2570,6 +2570,8 @@ translations:
   Nozzle Temperature: ノズル温度
   Nozzle Temperatures: 'ノズル温度'
   Nozzle Temps: ノズル温度
+  Nozzle diameter: ノズル径
+  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: 選択内容はこの画面にのみ保存されます。Klipper の設定は変更されません。
   Nozzle clean complete: ノズル清掃完了
   Nozzle clog detected: ノズルの詰まりを検出しました
   Nozzle did not reach {}°C — {} canceled: ノズルが{}°Cに達しませんでした — {}を中止しました

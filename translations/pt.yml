@@ -2706,6 +2706,8 @@ translations:
   Nozzle Temperature: Temperatura do Bico
   Nozzle Temperatures: 'Temperaturas dos bicos'
   Nozzle Temps: Temps do bico
+  Nozzle diameter: Diâmetro do bico
+  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: A seleção é salva apenas nesta tela. As configurações do Klipper permanecem inalteradas.
   Nozzle clean complete: Limpeza do bico concluída
   Nozzle clog detected: Entupimento do bico detectado
   Nozzle did not reach {}°C — {} canceled: O bico não atingiu {}°C — {} cancelado

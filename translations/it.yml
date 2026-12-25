@@ -2704,6 +2704,8 @@ translations:
   Nozzle Temperature: Temperatura ugello
   Nozzle Temperatures: 'Temperature degli ugelli'
   Nozzle Temps: Temp. ugelli
+  Nozzle diameter: Diametro dell’ugello
+  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: La scelta viene salvata solo su questo schermo. Le impostazioni di Klipper restano invariate.
   Nozzle clean complete: Pulizia ugello completata
   Nozzle clog detected: Rilevata ostruzione dell'ugello
   Nozzle did not reach {}°C — {} canceled: L'ugello non ha raggiunto {}°C — {} annullato

@@ -2566,9 +2566,11 @@
   <translation tag="Nozzle Temps" zh="喷嘴温度"/>
   <translation tag="Nozzle clean complete" zh="喷嘴清洁完成"/>
   <translation tag="Nozzle clog detected" zh="检测到喷嘴堵塞"/>
+  <translation tag="Nozzle diameter" zh="喷嘴直径"/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" zh="喷嘴未达到 {}°C — {} 已取消"/>
   <translation tag="Nozzle interval" zh="喷嘴间隔"/>
   <translation tag="Nozzle min cannot exceed max" zh="喷嘴最低温度不能超过最高温度"/>
+  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." zh="所选值仅保存在此屏幕上。Klipper 设置保持不变。"/>
   <translation tag="Nozzle target set to {}°C" zh="喷嘴目标已设为 {}°C"/>
   <translation tag="Nozzle temp must be 100-%d°C" zh="喷嘴温度必须为 100-%d°C"/>
   <translation tag="Nozzle, bed, and chamber in one widget" zh="喷嘴、热床和腔体合为一个小组件"/>

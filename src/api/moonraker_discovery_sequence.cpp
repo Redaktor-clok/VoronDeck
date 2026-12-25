@@ -1361,9 +1361,7 @@ json MoonrakerDiscoverySequence::build_subscription_objects(const PrinterDiscove
             {"retract_length", "retract_speed", "unretract_extra_length", "unretract_speed"});
     }
 
-    // Print start macros вЂ” only the boolean flags PrintStartCollector reads.
-    // Other variables on these macros (slicer args, profile names, etc.) are
-    // irrelevant to the start-detection logic.
+    // Subscribe only to the print-start flags read by PrintStartCollector.
     subscription_objects["gcode_macro _START_PRINT"] = json::array({"print_started"});
     subscription_objects["gcode_macro START_PRINT"] = json::array({"preparation_done"});
     subscription_objects["gcode_macro _HELIX_STATE"] = json::array({"print_started"});
@@ -1372,11 +1370,7 @@ json MoonrakerDiscoverySequence::build_subscription_objects(const PrinterDiscove
             json::array({helix::chamber::iheater::target});
     }
 
-    // The active print-start profile may declare a status object that carries
-    // structured pre-print phase state. The profile owns which object (and
-    // field) that is вЂ” this only subscribes whatever it asks for, so a
-    // firmware that publishes its phases that way needs a JSON edit, not a
-    // code change.
+    // Profiles can also name firmware-specific objects for structured pre-print phases.
     {
         const std::string printer_type = get_printer_state().profile_state().printer_type();
         if (!printer_type.empty()) {

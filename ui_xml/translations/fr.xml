@@ -2566,9 +2566,11 @@
   <translation tag="Nozzle Temps" fr="Temp. des buses"/>
   <translation tag="Nozzle clean complete" fr="Nettoyage de la buse terminé"/>
   <translation tag="Nozzle clog detected" fr="Buse bouchée détectée"/>
+  <translation tag="Nozzle diameter" fr="Diamètre de la buse"/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" fr="La buse n&apos;a pas atteint {}°C — {} annulé"/>
   <translation tag="Nozzle interval" fr="Intervalle de la buse"/>
   <translation tag="Nozzle min cannot exceed max" fr="Le minimum de la buse ne peut pas dépasser le maximum"/>
+  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." fr="Le choix est enregistré uniquement sur cet écran. Les paramètres de Klipper restent inchangés."/>
   <translation tag="Nozzle target set to {}°C" fr="Cible buse réglée à {}°C"/>
   <translation tag="Nozzle temp must be 100-%d°C" fr="La température de la buse doit être entre 100 et %d°C"/>
   <translation tag="Nozzle, bed, and chamber in one widget" fr="Buse, plateau et enceinte réunis"/>

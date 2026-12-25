@@ -2563,6 +2563,8 @@ translations:
   Nozzle Temperature: 喷嘴温度
   Nozzle Temperatures: '喷嘴温度'
   Nozzle Temps: 喷嘴温度
+  Nozzle diameter: 喷嘴直径
+  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: 所选值仅保存在此屏幕上。Klipper 设置保持不变。
   Nozzle clean complete: 喷嘴清洁完成
   Nozzle clog detected: 检测到喷嘴堵塞
   Nozzle did not reach {}°C — {} canceled: 喷嘴未达到 {}°C — {} 已取消

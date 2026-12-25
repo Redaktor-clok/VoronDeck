@@ -2566,9 +2566,11 @@
   <translation tag="Nozzle Temps" pt="Temps do bico"/>
   <translation tag="Nozzle clean complete" pt="Limpeza do bico concluída"/>
   <translation tag="Nozzle clog detected" pt="Entupimento do bico detectado"/>
+  <translation tag="Nozzle diameter" pt="Diâmetro do bico"/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" pt="O bico não atingiu {}°C — {} cancelado"/>
   <translation tag="Nozzle interval" pt="Intervalo do bico"/>
   <translation tag="Nozzle min cannot exceed max" pt="O mínimo do bico não pode exceder o máximo"/>
+  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." pt="A seleção é salva apenas nesta tela. As configurações do Klipper permanecem inalteradas."/>
   <translation tag="Nozzle target set to {}°C" pt="Bico configurado para {}°C"/>
   <translation tag="Nozzle temp must be 100-%d°C" pt="A temperatura do bico deve ser 100-%d°C"/>
   <translation tag="Nozzle, bed, and chamber in one widget" pt="Bico, mesa e câmara em um widget"/>

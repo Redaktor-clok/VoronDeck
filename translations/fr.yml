@@ -2719,6 +2719,8 @@ translations:
   Nozzle Temperature: Température de la buse
   Nozzle Temperatures: 'Températures des buses'
   Nozzle Temps: Temp. des buses
+  Nozzle diameter: Diamètre de la buse
+  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: Le choix est enregistré uniquement sur cet écran. Les paramètres de Klipper restent inchangés.
   Nozzle clean complete: Nettoyage de la buse terminé
   Nozzle clog detected: Buse bouchée détectée
   Nozzle did not reach {}°C — {} canceled: La buse n'a pas atteint {}°C — {} annulé

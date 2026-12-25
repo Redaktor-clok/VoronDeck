@@ -2704,6 +2704,8 @@ translations:
   Nozzle Temperature: Temperatura de Boquilla
   Nozzle Temperatures: 'Temperaturas de boquilla'
   Nozzle Temps: Temps de boquilla
+  Nozzle diameter: Diámetro de la boquilla
+  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: La selección se guarda solo en esta pantalla. Los ajustes de Klipper no cambian.
   Nozzle clean complete: Limpieza de boquilla completa
   Nozzle clog detected: Se detectó una obstrucción en la boquilla
   Nozzle did not reach {}°C — {} canceled: La boquilla no alcanzó {}°C — se canceló {}

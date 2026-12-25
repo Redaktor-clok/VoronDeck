@@ -569,8 +569,7 @@ static int32_t overlay_slide_offset(lv_obj_t* panel, int32_t fallback) {
 void NavigationManager::overlay_animate_slide_in(lv_obj_t* panel) {
     const int32_t offset = overlay_slide_offset(panel, kOverlaySlideOffset);
 
-    // Final state when animations are off, or on a tier where a near-full-screen
-    // slide plus fade costs more than the frame budget
+    // Skip the transition if disabled or over the frame budget.
     if (!DisplaySettingsManager::instance().get_animations_enabled() ||
         !helix::ui::full_style_effects_active()) {
         lv_obj_set_style_translate_x(panel, 0, LV_PART_MAIN);
@@ -625,12 +624,8 @@ void NavigationManager::overlay_animate_slide_out(lv_obj_t* panel) {
 
         retire_overlay(panel);
 
-        // Deliberately NO activation here. This runs from inside go_back(),
-        // which un-hides the restored panel *after* this returns; an
-        // on_activate() that navigates (PrintSelectPanel's Print-Last flow
-        // calls set_active(Home)) would be silently undone by that un-hide.
-        // go_back() owns the restored panel's activation via
-        // activate_restored_target(), fired once, below its un-hide.
+        // go_back() activates the restored panel after unhiding it. Activating now
+        // would undo navigation from on_activate(), including Print-Last returning home.
         return;
     }
 
@@ -648,7 +643,6 @@ void NavigationManager::overlay_animate_slide_out(lv_obj_t* panel) {
     if (helix::ui::light_transitions_active())
         return;
 
-    // Fade animation: opacity from opaque to transparent (runs simultaneously)
     lv_anim_t fade_anim;
     lv_anim_init(&fade_anim);
     lv_anim_set_var(&fade_anim, panel);

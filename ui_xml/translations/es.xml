@@ -2566,9 +2566,11 @@
   <translation tag="Nozzle Temps" es="Temps de boquilla"/>
   <translation tag="Nozzle clean complete" es="Limpieza de boquilla completa"/>
   <translation tag="Nozzle clog detected" es="Se detectó una obstrucción en la boquilla"/>
+  <translation tag="Nozzle diameter" es="Diámetro de la boquilla"/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" es="La boquilla no alcanzó {}°C — se canceló {}"/>
   <translation tag="Nozzle interval" es="Intervalo de la boquilla"/>
   <translation tag="Nozzle min cannot exceed max" es="El mínimo de la boquilla no puede superar el máximo"/>
+  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." es="La selección se guarda solo en esta pantalla. Los ajustes de Klipper no cambian."/>
   <translation tag="Nozzle target set to {}°C" es="Boquilla configurada a {}°C"/>
   <translation tag="Nozzle temp must be 100-%d°C" es="La temperatura de la boquilla debe ser 100-%d°C"/>
   <translation tag="Nozzle, bed, and chamber in one widget" es="Boquilla, cama y cámara en un widget"/>
