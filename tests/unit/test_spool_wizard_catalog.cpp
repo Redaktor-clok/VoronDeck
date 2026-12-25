@@ -194,68 +194,61 @@ TEST_CASE_METHOD(WizardCatalogFixture, "a failed search shows the error state",
 }
 
 TEST_CASE_METHOD(WizardCatalogFixture,
-                 "saving a SpoolmanDB pick reuses the server's vendor and filament",
+                 "saving a filament reuses only the same vendor, name, material and color",
                  "[spool_wizard][spoolman_db]") {
-    // The server already has Polymaker, and the PETG Blue the catalog names.
-    client.spoolman_mock().add_vendor(7, "Polymaker");
-    client.spoolman_mock().add_filament(70, 7, "PETG", "1e5aa8", " polylite petg blue");
+    auto& server = client.spoolman_mock();
+    server.add_vendor(7, "Polymaker");
+    server.add_filament(71, 7, "PETG", "1E5AA8", "PolyMax PETG Blue");
+    server.add_filament(72, 7, "PETG", "000000", "PolyLite PETG Blue");
+    server.add_filament(73, 8, "PETG", "1E5AA8", "PolyLite PETG Blue");
+    server.add_filament(74, 7, "PLA", "1E5AA8", "PolyLite PETG Blue");
     wizard.load_vendors();
     drain();
-
-    wizard.apply_catalog_results({catalog_filament()});
+    const auto product = catalog_filament();
+    const int available = GENERATE(0, 1, 2); // absent, already listed, added before save
+    if (available == 1) {
+        server.add_filament(70, 7, "PETG", "1e5aa8", " polylite petg blue");
+    }
+    wizard.apply_catalog_results({product});
     wizard.select_catalog_result(0);
     drain();
-
     CHECK(wizard.selected_vendor().server_id == 7);
-    CHECK(wizard.selected_filament().server_id == 70);
+    CHECK(wizard.selected_filament().server_id == (available == 1 ? 70 : -1));
     CHECK(wizard.current_step() == SpoolWizardOverlay::Step::SPOOL_DETAILS);
     CHECK(wizard.spool_remaining_weight() == Catch::Approx(1000.0));
-
+    if (available == 2) {
+        server.add_filament(70, 7, "PETG", "#1e5aa8", product.name);
+    }
     wizard.on_create_requested();
     drain();
-    CHECK(client.spoolman_mock().created_vendors.empty());
-    CHECK(client.spoolman_mock().created_filaments.empty());
-    REQUIRE(client.spoolman_mock().created_spools.size() == 1);
-    CHECK(client.spoolman_mock().created_spools[0]["filament_id"] == 70);
+    CHECK(server.created_vendors.empty());
+    if (available == 0) {
+        REQUIRE(server.created_filaments.size() == 1);
+        CHECK(server.created_filaments[0]["vendor_id"] == 7);
+        CHECK(server.created_filaments[0]["name"] == product.name);
+        CHECK(server.created_filaments[0]["settings_extruder_temp"] == 240);
+    } else {
+        CHECK(server.created_filaments.empty());
+        REQUIRE(server.created_spools.size() == 1);
+        CHECK(server.created_spools[0]["filament_id"] == 70);
+    }
 }
 
-TEST_CASE_METHOD(WizardCatalogFixture,
-                 "saving a SpoolmanDB pick creates only what the server lacks",
+TEST_CASE_METHOD(WizardCatalogFixture, "saving a SpoolmanDB pick creates a missing vendor first",
                  "[spool_wizard][spoolman_db]") {
     client.spoolman_mock().add_vendor(7, "Polymaker");
     wizard.load_vendors();
     drain();
-
-    SECTION("an existing vendor gets the new filament") {
-        wizard.apply_catalog_results({catalog_filament()});
-        wizard.select_catalog_result(0);
-        drain();
-        CHECK(wizard.selected_vendor().server_id == 7);
-        CHECK(wizard.selected_filament().server_id == -1);
-
-        wizard.on_create_requested();
-        drain();
-        CHECK(client.spoolman_mock().created_vendors.empty());
-        REQUIRE(client.spoolman_mock().created_filaments.size() == 1);
-        CHECK(client.spoolman_mock().created_filaments[0]["vendor_id"] == 7);
-        CHECK(client.spoolman_mock().created_filaments[0]["settings_extruder_temp"] == 240);
-    }
-
-    SECTION("a vendor the server lacks is created with it") {
-        ExternalFilament f = catalog_filament();
-        f.manufacturer = "Prusament";
-        wizard.apply_catalog_results({f});
-        wizard.select_catalog_result(0);
-        drain();
-        CHECK(wizard.selected_vendor().server_id == -1);
-
-        wizard.on_create_requested();
-        drain();
-        // The filament and spool follow the vendor only while the wizard is
-        // on screen, which a unit test does not put it.
-        REQUIRE(client.spoolman_mock().created_vendors.size() == 1);
-        CHECK(client.spoolman_mock().created_vendors[0]["name"] == "Prusament");
-    }
+    ExternalFilament f = catalog_filament();
+    f.manufacturer = "Prusament";
+    wizard.apply_catalog_results({f});
+    wizard.select_catalog_result(0);
+    drain();
+    CHECK(wizard.selected_vendor().server_id == -1);
+    wizard.on_create_requested();
+    drain();
+    REQUIRE(client.spoolman_mock().created_vendors.size() == 1);
+    CHECK(client.spoolman_mock().created_vendors[0]["name"] == "Prusament");
 }
 
 TEST_CASE_METHOD(WizardCatalogFixture, "an answer after the wizard closes is ignored",
@@ -268,19 +261,19 @@ TEST_CASE_METHOD(WizardCatalogFixture, "an answer after the wizard closes is ign
     CHECK(wizard.catalog_results().empty());
 }
 
-TEST_CASE_METHOD(WizardCatalogFixture, "a SpoolmanDB pick never lands on a different filament",
+TEST_CASE_METHOD(WizardCatalogFixture, "a failed filament lookup never creates a duplicate",
                  "[spool_wizard][spoolman_db]") {
-    // Same vendor, material and colour, but another product line.
     client.spoolman_mock().add_vendor(7, "Polymaker");
-    client.spoolman_mock().add_filament(70, 7, "PETG", "1E5AA8", "PolyMax PETG Blue");
     wizard.load_vendors();
     drain();
-
     wizard.apply_catalog_results({catalog_filament()});
     wizard.select_catalog_result(0);
     drain();
-    CHECK(wizard.selected_vendor().server_id == 7);
-    CHECK(wizard.selected_filament().server_id == -1);
+    client.fail_next("server.spoolman.proxy", MoonrakerError::unknown("timeout"));
+    wizard.on_create_requested();
+    drain();
+    CHECK(client.spoolman_mock().created_filaments.empty());
+    CHECK(client.spoolman_mock().created_spools.empty());
 }
 
 TEST_CASE_METHOD(WizardCatalogFixture, "picking a result stops a search still settling",

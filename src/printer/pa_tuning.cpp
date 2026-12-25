@@ -302,7 +302,13 @@ std::string generate_test_gcode(const TestPrintParams& p) {
         line("G90");
     }
     line("M83");
-    line(fmt::format("M190 S{}", p.bed_temp));
+    // Allow a small overshoot after probing, but still wait for a hot bed from
+    // a previous job to cool into range. An unheated tower has no bed wait.
+    line(fmt::format("M140 S{}", p.bed_temp));
+    if (p.bed_temp > 0) {
+        line(fmt::format("TEMPERATURE_WAIT SENSOR=heater_bed MINIMUM={} MAXIMUM={}",
+                         std::max(0, p.bed_temp - 2), static_cast<double>(p.bed_temp) + 3));
+    }
     line(heat_nozzle);
     // Hot before any tool change: a toolchange purges or wipes.
     line(fmt::format("TEMPERATURE_WAIT SENSOR={} MINIMUM={}", p.heater, p.nozzle_temp - 2));

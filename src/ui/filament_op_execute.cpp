@@ -499,9 +499,16 @@ void report_op_error(const MoonrakerError& error, const char* what) {
     }
 }
 
-/// A parameter dialog, preheat or homing move can outlast the selected tool.
-bool check_mounted_tool(const FilamentOpSurface& surface, const FilamentOpPlan& plan,
-                        const char* what, FilamentOpTicket ticket) {
+/// A prompt or homing move can outlast both the pause and the selected tool.
+bool check_filament_dispatch(const FilamentOpSurface& surface, const FilamentOpPlan& plan,
+                             const char* what, FilamentOpTicket ticket) {
+    auto& printer = get_printer_state();
+    if (printer.are_subjects_initialized() &&
+        print_blocks_filament_op(printer.print_state().get_print_lifecycle(), false)) {
+        unwind_async(surface, plan, ticket);
+        NOTIFY_WARNING(lv_tr("Filament controls are unavailable while printing."));
+        return false;
+    }
     if (!surface.expected_tool ||
         *surface.expected_tool == ToolState::instance().active_tool_index()) {
         return true;
@@ -519,7 +526,7 @@ bool check_mounted_tool(const FilamentOpSurface& surface, const FilamentOpPlan& 
 void send_after_before_macro(const FilamentOpSurface& surface, const FilamentOpPlan& plan,
                              const char* what, FilamentOpTicket ticket,
                              helix::SharedCallback<void()> send) {
-    if (!check_mounted_tool(surface, plan, what, ticket)) {
+    if (!check_filament_dispatch(surface, plan, what, ticket)) {
         return;
     }
     if (!surface.before_macro) {
@@ -528,7 +535,7 @@ void send_after_before_macro(const FilamentOpSurface& surface, const FilamentOpP
     }
     const FilamentOpSurface s = surface;
     auto checked_send = [s, plan, what, ticket, send = std::move(send)]() {
-        if (check_mounted_tool(s, plan, what, ticket)) {
+        if (check_filament_dispatch(s, plan, what, ticket)) {
             send();
         }
     };
@@ -696,7 +703,7 @@ void dispatch_load(AmsBackend* backend, int slot, const FilamentOpSurface& surfa
         }
         spdlog::info("{} No backend and no load macro — raw gcode fallback", log_tag);
         begin(surface, plan);
-        if (!check_mounted_tool(surface, plan, "load", ticket)) {
+        if (!check_filament_dispatch(surface, plan, "load", ticket)) {
             return;
         }
         const FilamentOpSurface s = surface;
@@ -863,7 +870,7 @@ void dispatch_unload(AmsBackend* backend, int slot, const FilamentOpSurface& sur
         }
         spdlog::info("{} No backend and no unload macro — raw gcode fallback", log_tag);
         begin(surface, plan);
-        if (!check_mounted_tool(surface, plan, "unload", ticket)) {
+        if (!check_filament_dispatch(surface, plan, "unload", ticket)) {
             return;
         }
         const FilamentOpSurface s = surface;

@@ -83,6 +83,7 @@ bool provisioning_run_portal() {
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -92,6 +93,7 @@ const char* TAG = "provisioning";
 
 constexpr char kWifiNvsNamespace[] = "wifi"; // Task 13's namespace — read-only here
 constexpr char kWifiNvsKeySsid[] = "ssid";
+constexpr char kWifiNvsKeyPsk[] = "psk";
 
 constexpr int kApChannel = 1;
 constexpr uint8_t kApMaxConnections = 4;
@@ -123,13 +125,14 @@ constexpr uint64_t kPortalMaxUs = 10ULL * 60 * 1'000'000; // 10 min
 std::atomic<bool> s_dismiss_requested{false};
 std::atomic<bool> s_join_succeeded{false};
 
+// The manager's 45 s watchdog can outlive the 40 s HTTP request. Keep the
+// result with its request so a late callback cannot complete the next one.
 enum class JoinState { PENDING, CONNECTED, FAILED };
-std::atomic<JoinState> s_connect_state{JoinState::PENDING};
-// Written once by the WiFiManager::connect() completion callback BEFORE
-// s_connect_state flips off PENDING, read only by the /save handler AFTER it
-// observes that flip — the atomic provides the happens-before edge, so this
-// plain std::string has no concurrent-access race despite crossing threads.
-std::string s_connect_error;
+struct PortalJoin {
+    std::atomic<bool> may_start{true};
+    std::atomic<JoinState> state{JoinState::PENDING};
+    std::string error; // Published by the store of FAILED.
+};
 
 std::string s_ap_ssid;
 esp_netif_t* s_ap_netif = nullptr;
@@ -166,6 +169,24 @@ bool read_stored_ssid_present() {
     esp_err_t ssid_rc = nvs_get_str(h, kWifiNvsKeySsid, nullptr, &len);
     nvs_close(h);
     return ssid_rc == ESP_OK;
+}
+
+// A portal join may start only over two absent keys. Before rollback both
+// keys must still match that attempt. On any read error leave NVS alone.
+bool portal_credentials_match(const std::string& ssid, const std::string& password) {
+    nvs_handle_t h;
+    const esp_err_t rc = nvs_open(kWifiNvsNamespace, NVS_READONLY, &h);
+    if (rc != ESP_OK)
+        return ssid.empty() && rc == ESP_ERR_NVS_NOT_FOUND;
+
+    char name[32], key[64]; // WifiBackendEsp::connect_network limits, including NUL.
+    size_t name_len = sizeof(name), key_len = sizeof(key);
+    const esp_err_t name_rc = nvs_get_str(h, kWifiNvsKeySsid, name, &name_len);
+    const esp_err_t key_rc = nvs_get_str(h, kWifiNvsKeyPsk, key, &key_len);
+    nvs_close(h);
+    if (ssid.empty())
+        return name_rc == ESP_ERR_NVS_NOT_FOUND && key_rc == ESP_ERR_NVS_NOT_FOUND;
+    return name_rc == ESP_OK && key_rc == ESP_OK && ssid == name && password == key;
 }
 
 std::string make_ap_ssid() {
@@ -530,52 +551,45 @@ esp_err_t save_post_handler(httpd_req_t* req) {
     spdlog::info("[provisioning] portal: attempting join to '{}' (password {})",
                  helix::redact::ssid(ssid), password.empty() ? "none" : "provided");
 
-    s_connect_state.store(JoinState::PENDING);
+    auto join = std::make_shared<PortalJoin>();
     auto wifi = helix::get_wifi_manager();
-    // We are on an esp_http_server task; connect() deletes the auth-fail grace
-    // lv_timer (wifi_manager.cpp cancel_auth_fail_grace), so it has to run on
-    // the LVGL thread. The poll below is unchanged — s_connect_state is already
-    // PENDING, so a not-yet-drained hop just reads as "still connecting".
-    helix::ui::queue_update("provisioning::connect", [wifi, ssid, password]() {
-        wifi->connect(ssid, password, [](bool success, const std::string& error, WiFiResult) {
-            s_connect_error = error;
-            s_connect_state.store(success ? JoinState::CONNECTED : JoinState::FAILED);
-        });
+    // On ESP32 the manager runs the backend write inline on LVGL. Its callback
+    // runs there too, so another Settings join cannot interleave with rollback.
+    helix::ui::queue_update("provisioning::connect", [wifi, ssid, password, join]() {
+        if (!join->may_start.exchange(false))
+            return;
+        if (s_dismiss_requested.load() || wifi->is_connected() ||
+            !portal_credentials_match("", "")) {
+            join->error = "Cannot start setup. Check Settings > Network or retry shortly.";
+            join->state.store(JoinState::FAILED);
+            return;
+        }
+        wifi->connect(ssid, password,
+                      [join, ssid, password](bool success, const std::string& error, WiFiResult) {
+                          if (!success && !helix::get_wifi_manager()->is_connected() &&
+                              portal_credentials_match(ssid, password)) {
+                              helix::wifi_backend_esp_clear_stored_credentials();
+                          }
+                          join->error = error;
+                          join->state.store(success ? JoinState::CONNECTED : JoinState::FAILED);
+                      });
     });
 
     int waited = 0;
-    while (waited < kSaveJoinTimeoutMs && s_connect_state.load() == JoinState::PENDING) {
+    while (waited < kSaveJoinTimeoutMs && join->state.load() == JoinState::PENDING) {
         vTaskDelay(pdMS_TO_TICKS(kSavePollMs));
         waited += kSavePollMs;
     }
 
-    JoinState result = s_connect_state.load();
+    join->may_start.store(false); // Expire only a queued start. An active join can still succeed.
+    JoinState result = join->state.load();
     if (result == JoinState::CONNECTED) {
         s_join_succeeded.store(true); // unblocks provisioning_run_portal()'s poll loop -> teardown
         httpd_resp_set_type(req, "text/html");
         httpd_resp_send(req, kSuccessPage, HTTPD_RESP_USE_STRLEN);
     } else {
-        std::string reason;
-        if (result == JoinState::FAILED) {
-            reason = s_connect_error;
-            // Self-healing rollback (review item 2): connect_network() already
-            // persisted these creds to NVS before the assoc result was known
-            // (Task 13's design — the NVS write is unconditional, the join
-            // attempt follows). A DEFINITIVE failure (wrong password, etc.)
-            // here means bad creds are now sitting in NVS; left alone, the
-            // next reboot sees a stored SSID and never re-triggers the portal,
-            // silently retrying a known-bad password forever in the
-            // background. The "wifi" namespace was empty before this portal
-            // session wrote it, so erasing it is rolling back this session's
-            // own unverified write, not destroying prior user data. A bare
-            // timeout (PENDING, not FAILED) is NOT rolled back — the backend
-            // may still resolve it on a later background retry, which the
-            // outer teardown loop's wifi->is_connected() check already
-            // catches correctly.
-            helix::wifi_backend_esp_clear_stored_credentials();
-        } else {
-            reason = "Timed out waiting for a connection.";
-        }
+        const std::string reason =
+            result == JoinState::FAILED ? join->error : "Timed out waiting for a connection.";
         respond_with_error("Could not join \"" + ssid + "\": " + reason,
                            host.empty() ? current_moonraker_host() : host);
     }

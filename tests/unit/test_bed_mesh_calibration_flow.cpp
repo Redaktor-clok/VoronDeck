@@ -18,6 +18,7 @@
 #include "moonraker_api.h"
 #include "moonraker_api_mock.h"
 #include "moonraker_client_mock.h"
+#include "operation_timeout_guard.h"
 #include "panel_widget_manager.h"
 #include "printer_discovery.h"
 #include "printer_state.h"
@@ -38,6 +39,13 @@ namespace {
 
 void drain() {
     helix::ui::UpdateQueueTestAccess::drain_all(helix::ui::UpdateQueue::instance(), 32);
+}
+
+helix::PrinterState& reset_global_state() {
+    auto& ps = get_printer_state();
+    helix::PrinterStateTestAccess::reset(ps);
+    ps.init_subjects(false);
+    return ps;
 }
 
 bool mentions(const std::string& haystack, const char* needle) {
@@ -80,9 +88,12 @@ class CalibrationCollectorFixture : public LVGLTestFixture {
         drain();
     }
 
-    /// A calibration whose RPC never returns, so only console lines can end it.
-    void start(bool shipped = true) {
-        client.force_next_gcode_dropped_response("BED_MESH_CALIBRATE");
+    void start(bool shipped = true, bool timeout = false) {
+        if (timeout)
+            client.force_next_gcode_error(MoonrakerErrorType::TIMEOUT, "slow",
+                                          "BED_MESH_CALIBRATE");
+        else
+            client.force_next_gcode_dropped_response("BED_MESH_CALIBRATE");
         advanced.start_bed_mesh_calibrate(
             {"BED_MESH_CALIBRATE BED_TEMP=60", /*self_prepares=*/shipped, /*shipped=*/shipped},
             [this](int current, int total) { progress.emplace_back(current, total); },
@@ -126,11 +137,7 @@ class BedMeshPanelFlowFixture : public LVGLTestFixture {
         state.init_subjects(false);
         set_moonraker_api(&api);
         client.clear_gcode_script_history();
-        // The panel reads bed temperatures and homing from the process-wide state,
-        // whose subjects no base fixture creates.
-        helix::PrinterStateTestAccess::reset(get_printer_state());
-        get_printer_state().init_subjects(false);
-        get_printer_state().update_from_status({{"toolhead", {{"homed_axes", ""}}}});
+        reset_global_state().update_from_status({{"toolhead", {{"homed_axes", ""}}}});
         helix::ui::set_test_notification_error_hook(
             [this](const std::string& m) { errors.push_back(m); });
         helix::ui::set_test_notification_success_hook([this](const std::string& m) {
@@ -219,9 +226,50 @@ TEST_CASE_METHOD(BedMeshPanelFlowFixture,
     CHECK(panel.calibration_receipt().ticket().attempt == second.attempt);
 }
 
-// ============================================================================
-// Collector: console lines that end a calibration
-// ============================================================================
+TEST_CASE_METHOD(CalibrationCollectorFixture,
+                 "each new mesh point renews the wait after RPC timeout",
+                 "[bed_mesh_flow][transport]") {
+    auto& ps = reset_global_state();
+    ps.set_klippy_state_sync(helix::KlippyState::READY);
+    ps.set_printer_connection_state(static_cast<int>(helix::ConnectionState::CONNECTED), "test");
+    drain();
+    start(/*shipped=*/true, /*timeout=*/true);
+    drain();
+    REQUIRE_FALSE(helix::calibration::armed_idle_grace());
+    auto* guard = helix::calibration::armed_idle_backstop();
+    REQUIRE(guard);
+    REQUIRE(guard->pending_timer());
+    const char* line = GENERATE("// Probing point 1/81", "// probe at 9.998,9.998 is z=0.26");
+    lv_timer_ready(guard->pending_timer());
+    client.dispatch_gcode_response(line);
+    drain();
+    process_lvgl(10);
+    drain();
+    REQUIRE(errors.empty());
+    REQUIRE(completions == 0);
+    SECTION("completion marker wins") {
+        client.dispatch_gcode_response("// Mesh Bed Leveling Complete");
+        CHECK(completions == 1);
+        CHECK(errors.empty());
+    }
+    SECTION("a Klipper shutdown ends the wait") {
+        ps.set_klippy_state_sync(helix::KlippyState::SHUTDOWN);
+        drain();
+        CHECK(errors.size() == 1);
+        CHECK(completions == 0);
+    }
+    SECTION("repeating the same point cannot keep the timer alive") {
+        lv_timer_ready(guard->pending_timer());
+        client.dispatch_gcode_response(line);
+        drain();
+        process_lvgl(10);
+        drain();
+        CHECK(completions == 0);
+        CHECK(errors.size() == 1);
+    }
+    drain();
+    CHECK_FALSE(helix::calibration::armed_idle_backstop());
+}
 
 TEST_CASE_METHOD(CalibrationCollectorFixture,
                  "an unknown command in a shipped sequence fails the calibration",
@@ -261,12 +309,7 @@ TEST_CASE_METHOD(
 TEST_CASE_METHOD(CalibrationCollectorFixture,
                  "an unknown BED_MESH_CALIBRATE still points at the missing [bed_mesh]",
                  "[bed_mesh_flow]") {
-    SECTION("in a shipped sequence") {
-        start(/*shipped=*/true);
-    }
-    SECTION("in any other command, since the calibration itself never ran") {
-        start(/*shipped=*/false);
-    }
+    start(GENERATE(true, false));
     client.dispatch_gcode_response("// Unknown command:\"BED_MESH_CALIBRATE\"");
     REQUIRE(errors.size() == 1);
     CHECK(mentions(errors[0], "[bed_mesh]"));
@@ -282,13 +325,7 @@ TEST_CASE_METHOD(CalibrationCollectorFixture,
     CHECK(completions == 1);
 }
 
-// ============================================================================
-// Panel: the name comes first, and decides what is sent
-// ============================================================================
-
-// start_calibration() drives the panel's own calibrate-state and name
-// subjects, which only init_subjects() creates: driving the state machine on
-// an uninitialized panel notifies uninitialized subjects.
+// The panel needs both calibration state and name subjects before start_calibration().
 TEST_CASE_METHOD(BedMeshPanelFlowFixture,
                  "start_calibration moves an initialized panel into naming", "[bed_mesh_flow]") {
     use_printer("");
@@ -320,40 +357,24 @@ TEST_CASE_METHOD(BedMeshPanelFlowFixture, "the mesh is named before any calibrat
     CHECK(any_sent(sent(), "BED_MESH_CALIBRATE"));
 }
 
-TEST_CASE_METHOD(BedMeshPanelFlowFixture,
-                 "a mesh kept as default is probed with no PROFILE and never saved to default",
+TEST_CASE_METHOD(BedMeshPanelFlowFixture, "a mesh is probed directly into the requested profile",
                  "[bed_mesh_flow]") {
+    const bool named = GENERATE(false, true);
     use_printer("");
-    set_bed(24.0, 0.0);
+    if (!named)
+        set_bed(24.0, 0.0);
     BedMeshPanel panel;
     panel.init_subjects();
-    calibrate_as(panel, "default");
-
+    calibrate_as(panel, named ? "cold" : "default");
     const long mesh = first_sent(sent(), "BED_MESH_CALIBRATE");
     REQUIRE(mesh >= 0);
-    CHECK_FALSE(mentions(sent()[mesh], "PROFILE"));
-    // Klipper stores it in default itself, and refuses a SAVE there.
+    CHECK(mentions(sent()[mesh], "PROFILE") == named);
+    if (named)
+        CHECK(mentions(sent()[mesh], "PROFILE=cold"));
     CHECK_FALSE(any_sent(sent(), "BED_MESH_PROFILE"));
     CHECK(errors.empty());
     REQUIRE(successes.size() == 1);
-    CHECK(mentions(successes[0], "'default'"));
-}
-
-TEST_CASE_METHOD(BedMeshPanelFlowFixture, "a named mesh is probed straight into that profile",
-                 "[bed_mesh_flow]") {
-    use_printer("");
-    BedMeshPanel panel;
-    panel.init_subjects();
-    calibrate_as(panel, "cold");
-
-    const long mesh = first_sent(sent(), "BED_MESH_CALIBRATE");
-    REQUIRE(mesh >= 0);
-    CHECK(mentions(sent()[mesh], "PROFILE=cold"));
-    // Nothing to copy and nothing to clean up.
-    CHECK_FALSE(any_sent(sent(), "BED_MESH_PROFILE"));
-    CHECK(errors.empty());
-    REQUIRE(successes.size() == 1);
-    CHECK(mentions(successes[0], "'cold'"));
+    CHECK(mentions(successes[0], named ? "'cold'" : "'default'"));
 }
 
 TEST_CASE_METHOD(BedMeshPanelFlowFixture,
@@ -363,53 +384,36 @@ TEST_CASE_METHOD(BedMeshPanelFlowFixture,
     REQUIRE(StandardMacros::instance().get(StandardMacroSlot::BedMesh).get_source() ==
             MacroSource::SHIPPED);
 
+    const char* expected = nullptr;
+    const char* profile = "default";
     SECTION("a set bed target is the probe temperature") {
         set_bed(24.0, 70.0);
         REQUIRE(lv_subject_get_int(
                     get_printer_state().temperature_state().get_bed_target_subject()) == 700);
-
-        BedMeshPanel panel;
-        panel.init_subjects();
-        calibrate_as(panel, "default");
-
-        // No preheat wait and no G28 ahead of it: the sequence does both itself.
-        REQUIRE(sent().size() == 1);
-        CHECK(sent()[0] == "BED_MESH_CALIBRATE BED_TEMP=70");
+        expected = "BED_MESH_CALIBRATE BED_TEMP=70";
     }
-
     SECTION("a target below a hot bed is not a temperature to cool to") {
         set_bed(100.4, 60.0);
-
-        BedMeshPanel panel;
-        panel.init_subjects();
-        calibrate_as(panel, "default");
-
-        REQUIRE(sent().size() == 1);
-        CHECK(sent()[0] == "BED_MESH_CALIBRATE BED_TEMP=100");
+        expected = "BED_MESH_CALIBRATE BED_TEMP=100";
     }
-
     SECTION("an idle bed still hot is probed at the temperature it has") {
         set_bed(87.4, 0.0);
         REQUIRE(lv_subject_get_int(
                     get_printer_state().temperature_state().get_bed_temp_subject()) == 874);
-
-        BedMeshPanel panel;
-        panel.init_subjects();
-        calibrate_as(panel, "default");
-
-        REQUIRE(sent().size() == 1);
-        CHECK(sent()[0] == "BED_MESH_CALIBRATE BED_TEMP=87");
+        expected = "BED_MESH_CALIBRATE BED_TEMP=87";
     }
-
     SECTION("a named mesh reaches the firmware's macro as PROFILE") {
         set_bed(24.0, 0.0);
-
-        BedMeshPanel panel;
-        panel.init_subjects();
-        calibrate_as(panel, "cold");
-
-        REQUIRE(sent().size() == 1);
-        CHECK(sent()[0] == "BED_MESH_CALIBRATE PROFILE=cold BED_TEMP=60");
+        expected = "BED_MESH_CALIBRATE PROFILE=cold BED_TEMP=60";
+        profile = "cold";
+    }
+    REQUIRE(expected);
+    BedMeshPanel panel;
+    panel.init_subjects();
+    calibrate_as(panel, profile);
+    REQUIRE(sent().size() == 1);
+    CHECK(sent()[0] == expected);
+    if (std::string(profile) == "cold") {
         CHECK(errors.empty());
         REQUIRE(successes.size() == 1);
         CHECK(mentions(successes[0], "'cold'"));
@@ -424,28 +428,17 @@ TEST_CASE_METHOD(BedMeshPanelFlowFixture,
     get_printer_state().update_from_status(
         {{"extruder", {{"temperature", 25.0}, {"target", 0.0}}}});
 
-    SECTION("bed and nozzle both off") {
-        set_bed(24.0, 0.0);
-        BedMeshPanel panel;
-        panel.init_subjects();
-        calibrate_as(panel, "default");
-
-        // Nothing goes out ahead of the sequence: it heats the printer itself.
-        REQUIRE(first_sent(sent(), "BED_MESH_CALIBRATE") == 0);
-        CHECK(first_sent(sent(), "HEATER=extruder TARGET=0") > 0);
-        CHECK(first_sent(sent(), "HEATER=heater_bed TARGET=0") > 0);
-    }
-
-    SECTION("a bed the user was heating stays on") {
-        set_bed(24.0, 70.0);
-        BedMeshPanel panel;
-        panel.init_subjects();
-        calibrate_as(panel, "default");
-
-        REQUIRE(first_sent(sent(), "BED_MESH_CALIBRATE") == 0);
-        CHECK(first_sent(sent(), "HEATER=extruder TARGET=0") > 0);
+    const bool heating = GENERATE(false, true);
+    set_bed(24.0, heating ? 70.0 : 0.0);
+    BedMeshPanel panel;
+    panel.init_subjects();
+    calibrate_as(panel, "default");
+    REQUIRE(first_sent(sent(), "BED_MESH_CALIBRATE") == 0);
+    CHECK(first_sent(sent(), "HEATER=extruder TARGET=0") > 0);
+    if (heating)
         CHECK_FALSE(any_sent(sent(), "HEATER=heater_bed TARGET=0"));
-    }
+    else
+        CHECK(first_sent(sent(), "HEATER=heater_bed TARGET=0") > 0);
 }
 
 TEST_CASE_METHOD(BedMeshPanelFlowFixture,

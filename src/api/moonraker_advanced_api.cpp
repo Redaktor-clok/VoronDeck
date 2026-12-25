@@ -370,20 +370,9 @@ class CalibrationCollectorCore {
         return completed_.load();
     }
 
-    /// The owner's two terminal handlers for an absorbed transport error:
-    /// on_idle runs when the printer's busy->idle edge proves the macro
-    /// finished (the idle subject freezes while offline, so the edge can only
-    /// arrive after a reconnect); on_unrecovered runs when the follow-up
-    /// concludes the macro is not coming back with an answer. Bind them in the
-    /// collector's start() capturing a raw `this`: they are non-owning, because
-    /// a handler that held the collector would keep it — and the fallback's
-    /// lv_timer — alive for the process. conclude_idle()/conclude_unrecovered()
-    /// hold a strong owner reference across the call instead.
-    /// @param edge_immediate True when the busy->idle edge is a definitive
-    ///        completion signal by itself (screws tilt, bed mesh — their data
-    ///        is complete the moment the macro finishes). False for
-    ///        line-driven collectors: the result lines can trail the edge by a
-    ///        moment, so the edge starts a short grace window instead.
+    /// Handlers must be non-owning. The conclude methods pin the owner during dispatch.
+    /// Mesh and screws tilt can finish on a busy->idle edge. Other collectors wait
+    /// briefly for result lines that may trail the edge.
     void set_idle_fallback(helix::SharedCallback<void()> on_idle,
                            helix::SharedCallback<void(const std::string&)> on_unrecovered,
                            bool edge_immediate = false) {
@@ -392,33 +381,30 @@ class CalibrationCollectorCore {
         fallback_.edge_immediate = edge_immediate;
     }
 
-    /// Arm the busy->idle follow-up after an absorbed transport error. Runs on
-    /// the main thread (observer attach and the backstop timer both require
-    /// it); the driver's error callback may fire on the WebSocket thread, so
-    /// the work is queued.
-    void arm_idle_fallback(PrinterState& state, uint32_t backstop_ms) {
+    /// Observer and timer changes belong on the main thread, even for an RPC timeout.
+    void arm_idle_fallback(PrinterState& state, uint32_t backstop_ms, bool mesh_timeout = false) {
         auto owner = owner_.lock();
         if (!owner) {
-            return; // the collector is already being destroyed
+            return;
         }
-        // The captured owner reference keeps the collector, and with it this core,
-        // alive until the drain.
         helix::ui::queue_update(
-            // QUEUE_RAW_THIS_OK: owner reference above.
-            "CalibrationCollectorCore::arm_idle_fallback", [this, owner, &state, backstop_ms]() {
+            "CalibrationCollectorCore::arm_idle_fallback",
+            // QUEUE_RAW_THIS_OK: owner pins the collector.
+            [this, owner, &state, backstop_ms, mesh_timeout]() {
                 if (completed() || fallback_.armed) {
                     return;
                 }
                 fallback_.armed = true;
+                fallback_.backstop_ms = backstop_ms;
                 std::shared_ptr<bool> subject_lifetime;
                 lv_subject_t* idle_subject =
                     state.calibration_state().get_idle_timeout_printing_subject(subject_lifetime);
+                fallback_.idle_subject = idle_subject;
+                if (mesh_timeout) {
+                    watch_mesh_stream(state);
+                }
                 if (idle_subject) {
                     fallback_.was_busy_at_arm = lv_subject_get_int(idle_subject) == 1;
-                    // The subject is freed by PrinterCalibrationState's
-                    // deinit_subjects() on a printer switch (and by test
-                    // re-init); the lifetime token makes the observer's
-                    // removal skip the freed node instead of chasing it.
                     fallback_.observer = helix::ui::observe<int>(
                         idle_subject, this,
                         [idle_subject](CalibrationCollectorCore* self, int printing) {
@@ -426,27 +412,21 @@ class CalibrationCollectorCore {
                         },
                         subject_lifetime);
                 }
-                fallback_.backstop.begin(backstop_ms, [this, idle_subject]() {
-                    if (!fallback_.armed) {
-                        return;
-                    }
-                    const bool still_busy = idle_subject && lv_subject_get_int(idle_subject) == 1;
-                    if (still_busy) {
-                        conclude_unrecovered("printer still busy after extended wait");
-                    } else if (fallback_.edge_immediate && !fallback_.was_busy_at_arm) {
-                        // The re-read has to give the same answer the idle
-                        // reports give: a printer never seen busy proves nothing
-                        // ran, and completion for these collectors means
-                        // claiming data the printer may never have produced.
-                        conclude_unrecovered(kMacroMayNotHaveRun);
-                    } else {
-                        // Idle after a run we saw start: the edge itself was
-                        // missed, not the completion.
-                        conclude_idle();
-                    }
-                });
+                restart_backstop();
                 s_armed_backstop.store(&fallback_.backstop, std::memory_order_release);
             });
+    }
+
+    void note_mesh_progress() {
+        if (!streaming_mesh_)
+            return;
+        if (auto owner = owner_.lock()) {
+            // QUEUE_RAW_THIS_OK: owner pins the collector.
+            helix::ui::queue_update("CalibrationCollectorCore::progress", [this, owner]() {
+                if (streaming_mesh_ && !completed())
+                    restart_backstop();
+            });
+        }
     }
 
     /// Idempotent: the fallback's own callbacks disarm directly and completion
@@ -456,17 +436,15 @@ class CalibrationCollectorCore {
         fallback_.on_idle = nullptr;
         fallback_.on_unrecovered = nullptr;
         fallback_.observer.reset();
+        streaming_mesh_ = false;
+        fallback_.link.reset();
+        fallback_.klippy.reset();
         fallback_.backstop.end();
         fallback_.grace.end();
         clear_armed_timers();
     }
 
-    /// The backstop armed by the most recent absorbed transport error, or
-    /// nullptr when none is armed. Test observability only: the collectors are
-    /// file-local and these budgets run to seconds and minutes, so a test fires
-    /// the timer the driver installed instead of waiting it out — which also
-    /// keeps the wait from racing whatever else the elapsed time would set off.
-    /// Written only from arm/begin_grace/disarm, which are main-thread.
+    /// Test access to the timers for the last transport error, on the main thread.
     static OperationTimeoutGuard* armed_backstop() {
         return s_armed_backstop.load(std::memory_order_acquire);
     }
@@ -481,24 +459,59 @@ class CalibrationCollectorCore {
     }
 
   private:
+    void restart_backstop() {
+        fallback_.backstop.begin(fallback_.backstop_ms, [this]() {
+            if (!fallback_.armed)
+                return;
+            auto* idle = fallback_.idle_subject;
+            if (idle && lv_subject_get_int(idle) == 1)
+                conclude_unrecovered("printer still busy after extended wait");
+            else if (fallback_.edge_immediate && !fallback_.was_busy_at_arm)
+                conclude_unrecovered(streaming_mesh_ ? "no mesh result after extended wait"
+                                                     : kMacroMayNotHaveRun);
+            else
+                conclude_idle();
+        });
+    }
+
+    void watch_mesh_stream(PrinterState& state) {
+        auto* link = state.network_state().get_printer_connection_state_subject();
+        auto* klippy = state.network_state().get_klippy_state_subject();
+        if (lv_subject_get_int(link) != static_cast<int>(ConnectionState::CONNECTED) ||
+            lv_subject_get_int(klippy) != static_cast<int>(KlippyState::READY))
+            return;
+        streaming_mesh_ = true;
+        fallback_.link = helix::ui::observe<int>(
+            link, this,
+            [](CalibrationCollectorCore* self, int value) {
+                if (value != static_cast<int>(ConnectionState::CONNECTED) &&
+                    self->streaming_mesh_.exchange(false) && !self->fallback_.was_busy_at_arm)
+                    self->begin_grace(self->fallback_.idle_subject, false);
+            },
+            state.get_subjects_lifetime());
+        fallback_.klippy = helix::ui::observe<int>(
+            klippy, this,
+            [](CalibrationCollectorCore* self, int value) {
+                if (self->streaming_mesh_ && value != static_cast<int>(KlippyState::READY))
+                    self->conclude_unrecovered("Klipper stopped during mesh calibration");
+            },
+            state.get_subjects_lifetime());
+    }
+
     /// The armed fallback's view of the printer's busy flag, deferred out of
     /// the subject notification by observe<int>().
     void on_idle_report(lv_subject_t* subject, bool busy_now) {
         if (!fallback_.armed) {
             return;
         }
-        // Edge_immediate with an idle printer at arm: the macro may never have
-        // run (the socket was already down at send), or its busy status may
-        // simply not have arrived before the drop. A busy report proves it is
-        // running; failing outright on the first idle report would mis-fire on
-        // a status frame that merely lags the macro's start, so the never-busy
-        // case waits out the grace window like the line-driven collectors do.
+        // A live mesh can report progress without ever reporting busy. Only a
+        // lost stream needs a short wait for a late busy report in that case.
         if (fallback_.edge_immediate && !fallback_.was_busy_at_arm) {
             if (busy_now) {
                 fallback_.was_busy_at_arm = true;
-                return;
+            } else if (!streaming_mesh_) {
+                begin_grace(subject, /*idle_completes=*/false);
             }
-            begin_grace(subject, /*idle_completes=*/false);
             return;
         }
         if (busy_now) {
@@ -582,6 +595,7 @@ class CalibrationCollectorCore {
     std::string handler_name_;
     std::atomic<bool> registered_{false};
     std::atomic<bool> completed_{false};
+    std::atomic<bool> streaming_mesh_{false};
 
     /// How long the line-driven collectors let result lines trail the
     /// busy->idle edge before concluding they were lost to the outage.
@@ -613,6 +627,9 @@ class CalibrationCollectorCore {
         /// would claim a mesh the printer never probed.
         bool was_busy_at_arm = false;
         ObserverGuard observer;
+        ObserverGuard link, klippy;
+        lv_subject_t* idle_subject = nullptr;
+        uint32_t backstop_ms = 0;
         OperationTimeoutGuard backstop;
         OperationTimeoutGuard grace;
         helix::SharedCallback<void()> on_idle;
@@ -2339,14 +2356,11 @@ class BedMeshProgressCollector : public std::enable_shared_from_this<BedMeshProg
     void mark_completed() {
         core_.mark_completed();
     }
-    void arm_idle_fallback(PrinterState& state, uint32_t backstop_ms) {
-        core_.arm_idle_fallback(state, backstop_ms);
+    void arm_idle_fallback(PrinterState& state, uint32_t backstop_ms, bool timeout = false) {
+        core_.arm_idle_fallback(state, backstop_ms, timeout);
     }
 
-    /// Called when the JSON-RPC response returns successfully — the command
-    /// finished on the Klipper side.  Acts as a fallback completion signal in
-    /// case the gcode_response stream didn't contain a recognised completion
-    /// marker (e.g. "Mesh Bed Leveling Complete").
+    /// An RPC success also completes a mesh on firmware that emits no end marker.
     void on_command_finished() {
         complete_success();
     }
@@ -2399,10 +2413,8 @@ class BedMeshProgressCollector : public std::enable_shared_from_this<BedMeshProg
             return;
         }
 
-        // Try to parse probe progress
         parse_probe_line(line);
 
-        // Check for completion markers
         if (line.find("Mesh Bed Leveling Complete") != std::string::npos ||
             line.find("Mesh bed leveling complete") != std::string::npos) {
             complete_success();
@@ -2411,50 +2423,39 @@ class BedMeshProgressCollector : public std::enable_shared_from_this<BedMeshProg
     }
 
   private:
+    void report_point(int point, int total, const std::string* sample = nullptr) {
+        // The configured grid is only a hint. A real new position can outgrow it,
+        // but a repeated malformed sample must never keep the watch alive.
+        if (point > furthest_point_ &&
+            (sample ? helix::parse_probe_position(*sample).has_value() : point <= total)) {
+            furthest_point_ = point;
+            core_.note_mesh_progress();
+        }
+        if (on_progress_)
+            on_progress_(point, total);
+    }
+
     void parse_probe_line(const std::string& line) {
         if (auto pp = helix::parse_probe_progress(line)) {
             current_probe_ = pp->current;
             total_probes_ = pp->total;
-            spdlog::debug("[BedMeshProgressCollector] Progress: {}/{}", pp->current, pp->total);
-            if (on_progress_) {
-                on_progress_(pp->current, pp->total);
-            }
+            report_point(pp->current, pp->total);
             return;
         }
 
-        // Fallback: count "probe at X,Y is z=Z" lines (standard Klipper probe
-        // output).  Some firmware variants don't emit the "Probing point X/Y"
-        // progress line but do emit per-probe result lines.
-        //
-        // These lines are per SAMPLE, not per mesh point, so they are deduped by
-        // position rather than divided by the configured sample count — the
-        // divisor only works when we recognise the printer's probe section name,
-        // and the Qidi Q2's is not one we enumerate, so a 36-point mesh counted
-        // to 72 (#1224). ProbePointCounter keeps the divisor as a fallback for
-        // lines whose coordinates do not parse.
+        // Stock Klipper prints samples, which the counter groups by position.
         if (auto mesh_point = point_counter_.feed(line)) {
-            spdlog::debug("[BedMeshProgressCollector] Probe sample line #{} → point {}/{}",
-                          point_counter_.sample_lines(), *mesh_point, expected_probes_);
-            if (on_progress_) {
-                on_progress_(*mesh_point, expected_probes_);
-            }
+            report_point(*mesh_point, expected_probes_, &line);
         }
     }
 
     void complete_success() {
-        // unregister() below drops the client handler map's reference, which is
-        // the collector's only strong owner, and the fallback handlers hold a
-        // bare `this`. Pin the object for the rest of the callback chain
-        // (prestonbrown/helixscreen#1543).
+        // Pin the collector across unregister(), which drops the last handler reference.
         auto keepalive = shared_from_this();
         if (!core_.try_complete()) {
             return; // Already completed
         }
 
-        // current_probe_/total_probes_ are only populated by the "Probing point
-        // X/Y" branch. Firmware that emits bare "probe at X,Y" lines instead
-        // (Creality K2, Qidi Q2) drives point_counter_ and leaves both at zero,
-        // which logged a completed 81-point mesh as "Complete (0/0 probes)".
         const int done = current_probe_ > 0 ? current_probe_ : point_counter_.points();
         const int total = total_probes_ > 0 ? total_probes_ : expected_probes_;
         spdlog::info("[BedMeshProgressCollector] Complete ({}/{} probes)", done, total);
@@ -2466,10 +2467,7 @@ class BedMeshProgressCollector : public std::enable_shared_from_this<BedMeshProg
     }
 
     void complete_error(const std::string& message) {
-        // unregister() below drops the client handler map's reference, which is
-        // the collector's only strong owner, and the fallback handlers hold a
-        // bare `this`. Pin the object for the rest of the callback chain
-        // (prestonbrown/helixscreen#1543).
+        // Pin the collector across unregister().
         auto keepalive = shared_from_this();
         if (!core_.try_complete()) {
             return;
@@ -2490,13 +2488,11 @@ class BedMeshProgressCollector : public std::enable_shared_from_this<BedMeshProg
     MoonrakerAdvancedAPI::ErrorCallback on_error_;
 
     int current_probe_ = 0;
+    int furthest_point_ = 0;
     int total_probes_ = 0;
     int expected_probes_ = 0; // hint from configfile (0 = unknown)
     // Every command the script calls is meant to exist (a shipped sequence).
     bool unknown_command_fails_ = false;
-    // Dedupes "probe at X,Y is z=Z" samples into mesh points. Seeded with the
-    // configured sample count, which it uses only when a line's coordinates
-    // cannot be parsed.
     helix::ProbePointCounter point_counter_;
 };
 } // namespace helix
@@ -2525,14 +2521,12 @@ void MoonrakerAdvancedAPI::start_bed_mesh_calibrate(const BedMeshCommand& comman
                  "(expected_probes={}, probe_samples={})",
                  expected_probes, probe_samples);
 
-    // Create collector to track progress
     auto collector = std::make_shared<BedMeshProgressCollector>(
         client_, std::move(on_progress), std::move(on_complete), on_error, expected_probes,
         probe_samples, command.shipped);
 
     collector->start();
 
-    // command.script already names the profile the finished mesh is stored in.
     uint32_t prep_timeout_ms = 0;
     const std::string script =
         command.self_prepares
@@ -2540,23 +2534,20 @@ void MoonrakerAdvancedAPI::start_bed_mesh_calibrate(const BedMeshCommand& comman
             : with_probe_preparation(command.script, helix::probe_prep::Operation::BedMesh,
                                      prep_timeout_ms);
 
+    const uint32_t timeout = command.self_prepares ? kSelfPreparedCalibrationTimeoutMs
+                                                   : kCalibrationTimeoutMs + prep_timeout_ms;
+    // The collector owns the timeout and reports a terminal error through on_error.
     api_.execute_gcode(
-        script,
-        [collector]() {
-            // JSON-RPC returned — command finished on Klipper side.
-            // Some firmware variants don't emit "Mesh Bed Leveling Complete"
-            // in gcode_response, so use the RPC return as a fallback signal.
-            spdlog::debug("[MoonrakerAPI] BED_MESH_CALIBRATE command finished");
-            collector->on_command_finished();
+        script, [collector]() { collector->on_command_finished(); },
+        [collector, on_error, timeout](const MoonrakerError& err) {
+            auto& state = get_printer_state();
+            if (err.type == MoonrakerErrorType::TIMEOUT)
+                collector->arm_idle_fallback(state, timeout, /*timeout=*/true);
+            else
+                report_collector_rpc_error("BED_MESH_CALIBRATE", state, collector, on_error, err,
+                                           timeout);
         },
-        [collector, on_error, command, prep_timeout_ms](const MoonrakerError& err) {
-            report_collector_rpc_error(
-                "BED_MESH_CALIBRATE", get_printer_state(), collector, on_error, err,
-                command.self_prepares ? kSelfPreparedCalibrationTimeoutMs
-                                      : kCalibrationTimeoutMs + prep_timeout_ms);
-        },
-        command.self_prepares ? kSelfPreparedCalibrationTimeoutMs
-                              : kCalibrationTimeoutMs + prep_timeout_ms);
+        timeout, /*silent=*/on_error != nullptr);
 }
 
 void MoonrakerAdvancedAPI::calculate_screws_tilt(ScrewTiltCallback on_success,

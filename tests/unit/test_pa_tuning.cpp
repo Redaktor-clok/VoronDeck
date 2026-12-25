@@ -97,7 +97,9 @@ TEST_CASE("generated gcode reports layers, heats, and never sets K", "[pa_tuning
     CHECK(gcode.find("SET_PRINT_STATS_INFO CURRENT_LAYER=157\n") != std::string::npos);
     CHECK(gcode.find("SET_PRINT_STATS_INFO CURRENT_LAYER=1\n") != std::string::npos);
     CHECK(gcode.find("SET_PRINT_STATS_INFO CURRENT_LAYER=156\n") != std::string::npos);
-    CHECK(gcode.find("M190 S65") != std::string::npos);
+    CHECK(gcode.find("M190 ") == std::string::npos);
+    CHECK(gcode.find("M140 S65\nTEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=63 MAXIMUM=68\n") !=
+          std::string::npos);
     CHECK(gcode.find("SET_HEATER_TEMPERATURE HEATER=extruder TARGET=215") != std::string::npos);
     CHECK(gcode.find("TEMPERATURE_WAIT SENSOR=extruder MINIMUM=213") != std::string::npos);
     // No T parameter on a heater command: on lanes it is an error.
@@ -479,11 +481,22 @@ TEST_CASE("the tower starts through the start macro and ends through the end mac
     CHECK(gcode.find("\nG28\n") == std::string::npos);
     // The macro heats in its own order: nothing heats before it.
     CHECK(gcode.find("SET_HEATER_TEMPERATURE") > gcode.find("PRINT_START"));
-    CHECK(gcode.find("M140 S60") > gcode.find("PRINT_START"));
+    const auto bed =
+        gcode.find("M140 S60\nTEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=58 MAXIMUM=63\n");
+    REQUIRE(bed != std::string::npos);
+    CHECK(bed > gcode.find("PRINT_START"));
+    CHECK(bed < gcode.find("TEMPERATURE_WAIT SENSOR=extruder"));
     CHECK(gcode.find("\nPRINT_END\n") != std::string::npos);
     CHECK(gcode.find("\nM84\n") == std::string::npos);
     CHECK(gcode.rfind("TARGET=0") > gcode.find("\nPRINT_END\n"));
 
+    SECTION("an unheated bed has no wait") {
+        p.bed_temp = 0;
+        const auto cold = generate_test_gcode(p);
+        CHECK(cold.find("M140 S0\n") != std::string::npos);
+        CHECK(cold.find("TEMPERATURE_WAIT SENSOR=heater_bed") == std::string::npos);
+        CHECK(cold.find("M190 ") == std::string::npos);
+    }
     SECTION("a macro that takes no temperatures gets the heaters started first") {
         p.macros = MachineMacros{"PRINT_START", "", "", ""};
         const std::string bare = generate_test_gcode(p);

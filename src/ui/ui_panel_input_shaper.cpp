@@ -97,6 +97,10 @@ void init_input_shaper_row_handler() {
  */
 static void on_input_shaper_row_clicked(lv_event_t* e) {
     (void)e;
+    open_input_shaper_panel();
+}
+
+void open_input_shaper_panel() {
     auto* api = get_moonraker_api();
     if (!api || !api->hardware().has_accelerometer() ||
         !lv_subject_get_int(get_printer_state().network_state().get_nav_buttons_enabled_subject()))
@@ -106,7 +110,7 @@ static void on_input_shaper_row_clicked(lv_event_t* e) {
     auto& panel = get_global_input_shaper_panel();
     // set_api() rebuilds the calibrator, which would drop an in-flight preflight.
     if (!panel.get_root()) {
-        panel.set_api(get_moonraker_client(), get_moonraker_api());
+        panel.set_api(get_moonraker_client(), api);
     }
     panel.show(lv_display_get_screen_active(nullptr));
 }

@@ -283,6 +283,44 @@ TEST_CASE_METHOD(DispatchSurfaceFixture,
     CHECK(ran);
 }
 
+TEST_CASE_METHOD(DispatchSurfaceFixture, "A pending filament macro respects the live print state",
+                 "[filament][dispatch][wiring][print]") {
+    const bool load = GENERATE(false, true);
+    const bool during_hook = GENERATE(false, true);
+    const auto now = GENERATE(PrintState::Paused, PrintState::Preparing, PrintState::Printing);
+    configure_filament_macros();
+    get_printer_state().init_subjects(false);
+    auto* lifecycle = get_printer_state().print_state().get_print_lifecycle_subject();
+    const int initial = lv_subject_get_int(lifecycle);
+    helix::ScopeExit restore([=]() { lv_subject_set_int(lifecycle, initial); });
+    lv_subject_set_int(lifecycle, static_cast<int>(PrintState::Paused));
+    helix::ui::FilamentOpSurface surface;
+    surface.param_policy = ParamPolicy::Prompt;
+    bool hook_ran = false;
+    surface.before_macro = [&](helix::SharedCallback<void()> send,
+                               helix::SharedCallback<void(const MoonrakerError&)>) {
+        hook_ran = true;
+        if (during_hook) {
+            lv_subject_set_int(lifecycle, static_cast<int>(now));
+        }
+        send();
+    };
+    if (load) {
+        helix::ui::execute_filament_load(nullptr, 0, surface);
+    } else {
+        helix::ui::execute_filament_unload(nullptr, 0, true, surface);
+    }
+    REQUIRE(pending_execute);
+    if (!during_hook) {
+        lv_subject_set_int(lifecycle, static_cast<int>(now));
+    }
+    pending_execute({});
+    helix::ui::UpdateQueue::instance().drain();
+    CHECK(hook_ran == (during_hook || now == PrintState::Paused));
+    CHECK(gcode_sent_containing(load ? "LOAD_FILAMENT" : "UNLOAD_FILAMENT") ==
+          (now == PrintState::Paused));
+}
+
 TEST_CASE_METHOD(DispatchSurfaceFixture, "Filament macros check the mounted tool at send time",
                  "[filament][dispatch][wiring][tool]") {
     const bool load = GENERATE(false, true);

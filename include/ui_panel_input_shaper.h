@@ -590,3 +590,6 @@ void ui_panel_input_shaper_register_callbacks();
  * Registers "on_input_shaper_row_clicked" callback.
  */
 void init_input_shaper_row_handler();
+
+/// Open from Advanced or Printer Manager with the same connection and sensor checks.
+void open_input_shaper_panel();
