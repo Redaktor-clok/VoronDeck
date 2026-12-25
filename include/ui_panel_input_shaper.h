@@ -591,5 +591,7 @@ void ui_panel_input_shaper_register_callbacks();
  */
 void init_input_shaper_row_handler();
 
+namespace helix {
 /// Open from Advanced or Printer Manager with the same connection and sensor checks.
 void open_input_shaper_panel();
+} // namespace helix

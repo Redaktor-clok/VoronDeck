@@ -97,9 +97,10 @@ void init_input_shaper_row_handler() {
  */
 static void on_input_shaper_row_clicked(lv_event_t* e) {
     (void)e;
-    open_input_shaper_panel();
+    helix::open_input_shaper_panel();
 }
 
+namespace helix {
 void open_input_shaper_panel() {
     auto* api = get_moonraker_api();
     if (!api || !api->hardware().has_accelerometer() ||
@@ -114,6 +115,7 @@ void open_input_shaper_panel() {
     }
     panel.show(lv_display_get_screen_active(nullptr));
 }
+} // namespace helix
 
 // ============================================================================
 // XML EVENT CALLBACK REGISTRATION

@@ -54,8 +54,8 @@
 
       <!-- Row 2: Color + Nozzle Temp + Bed Temp -->
       <lv_obj width="100%"
-              height="content" flex_flow="row_wrap" style_pad_all="0" style_pad_gap="#space_sm" style_flex_cross_place="end"
-              scrollable="false">
+              height="content" flex_flow="row_wrap" style_pad_all="0" style_pad_gap="#space_sm"
+              style_flex_cross_place="end" scrollable="false">
         <!-- Color swatch + picker -->
         <lv_obj height="content" flex_flow="column" style_pad_all="0" style_pad_gap="#space_xs" scrollable="false">
           <bind_style_if name="filament_color_row" cond="ui_is_portrait"/>
