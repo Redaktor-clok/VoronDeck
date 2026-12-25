@@ -3,9 +3,17 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Modal dialog for creating a new filament in the spool wizard -->
 <component>
+  <styles>
+    <style name="filament_form_wide" width="80%"/>
+    <style name="filament_form_portrait" width="96%"/>
+    <style name="filament_color_row" width="100%"/>
+    <style name="filament_color_inline" width="content"/>
+  </styles>
   <view name="create_filament_modal"
-        extends="ui_dialog" width="80%" height="content" align="center" flex_flow="column" style_flex_main_place="start"
+        extends="ui_dialog" height="content" align="center" flex_flow="column" style_flex_main_place="start"
         style_pad_gap="0">
+    <bind_style_if name="filament_form_portrait" cond="ui_is_portrait"/>
+    <bind_style_if name="filament_form_wide" cond="ui_is_portrait" invert="true"/>
     <!-- Form container -->
     <lv_obj name="form_container"
             width="100%" height="content" style_pad_left="#space_lg" style_pad_right="#space_lg"
@@ -46,10 +54,12 @@
 
       <!-- Row 2: Color + Nozzle Temp + Bed Temp -->
       <lv_obj width="100%"
-              height="content" flex_flow="row" style_pad_all="0" style_pad_gap="#space_sm" style_flex_cross_place="end"
+              height="content" flex_flow="row_wrap" style_pad_all="0" style_pad_gap="#space_sm" style_flex_cross_place="end"
               scrollable="false">
         <!-- Color swatch + picker -->
         <lv_obj height="content" flex_flow="column" style_pad_all="0" style_pad_gap="#space_xs" scrollable="false">
+          <bind_style_if name="filament_color_row" cond="ui_is_portrait"/>
+          <bind_style_if name="filament_color_inline" cond="ui_is_portrait" invert="true"/>
           <text_small name="color_label" text="Color" style_text_color="#text_muted"/>
           <lv_obj width="content"
                   height="content" flex_flow="row" style_pad_all="0" style_pad_gap="#space_xs"
