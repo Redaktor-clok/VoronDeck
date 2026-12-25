@@ -51,9 +51,10 @@ TEST_CASE("Heater selection resizing preserves neighbors and rejects a full grid
 #include "../lvgl_ui_test_fixture.h"
 #include "../test_helpers/discovery_of_objects.h"
 #include "../test_helpers/grid_edit_mode_test_access.h"
+#include "../test_helpers/iheater_discovery.h"
 #include "config.h"
-#include "home_screen_preferences.h"
 #include "helix-xml/src/xml/lv_xml.h"
+#include "home_screen_preferences.h"
 #include "panel_widget_manager.h"
 #include "panel_widget_registry.h"
 #include "printer_state.h"
@@ -214,8 +215,8 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     REQUIRE(row_count);
     HomeScreenPreferences preferences(*Config::get_instance());
     for (bool visible : {false, true}) {
-        for (const auto& name : {"extruder", "heater_bed", "heater_generic dryer",
-                                 "heater_generic dryer2"})
+        for (const auto& name :
+             {"extruder", "heater_bed", "heater_generic dryer", "heater_generic dryer2"})
             preferences.set_visible(HomeScreenPreferences::DeviceKind::Heater, name, visible);
         tile.on_activate();
         process_lvgl(100);
@@ -225,6 +226,51 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     tile.detach_tile();
     lv_obj_delete(root);
     sensor_manager.deinit_subjects();
+}
+
+TEST_CASE_METHOD(LVGLUITestFixture, "iHeater air and target update separately from both elements",
+                 "[heater-bank][chamber][iheater]") {
+    const bool list = GENERATE(false, true);
+    register_heater_bank_widget();
+    const auto hw = test::iheater_discovery();
+    state().set_hardware(hw);
+    auto& temps = state().temperature_state();
+    temps.init_extruders({"extruder"});
+    auto& sensors = sensors::TemperatureSensorManager::instance();
+    sensors.init_subjects();
+    sensors.discover(hw);
+    auto* def = find_widget_def("heater_bank");
+    REQUIRE(def);
+    def->init_subjects();
+    HeaterBankWidget tile(state());
+    if (list)
+        tile.set_config({{"display_mode", "list"}});
+    auto* root = static_cast<lv_obj_t*>(
+        lv_xml_create(test_screen(), tile.get_component_name().c_str(), nullptr));
+    REQUIRE(root);
+    tile.attach_tile(root, test_screen());
+    tile.notify_size_changed(9, 3, 527, 264);
+    temps.update_from_status({{"temperature_sensor iHeater_S", {{"temperature", 42.0}}},
+                              {"heater_generic iHeater_H", {{"temperature", 73.0}, {"target", 80}}},
+                              {"gcode_macro CHAMBER_VARS", {{"chamber_target", 50}}}});
+    process_lvgl(20);
+    REQUIRE(lv_subject_get_int(lv_xml_get_subject(nullptr, "heater_bank_count")) == 5);
+    auto* row = lv_obj_find_by_name(root, "heater_bank_device_4");
+    REQUIRE(row);
+    auto label = [row](const char* name) {
+        auto* obj = lv_obj_find_by_name(row, name);
+        REQUIRE(obj);
+        return std::string(lv_label_get_text(obj));
+    };
+    CHECK(label("heater_bank_name") == "iHeater_S");
+    CHECK(label("heater_bank_value") == "42\u00b0");
+    CHECK(lv_subject_get_int(lv_xml_get_subject(nullptr, "heater_bank_4_target")) == 500);
+    temps.update_from_status({{"gcode_macro CHAMBER_VARS", {{"chamber_target", 0}}}});
+    CHECK(lv_subject_get_int(lv_xml_get_subject(nullptr, "heater_bank_4_target")) == 0);
+    CHECK(label("heater_bank_value") == "42\u00b0");
+    tile.detach_tile();
+    lv_obj_delete(root);
+    sensors.deinit_subjects();
 }
 
 TEST_CASE_METHOD(LVGLUITestFixture, "Compact heater faces fit actual 1 3 4 6 device inventories",
@@ -347,13 +393,15 @@ TEST_CASE_METHOD(LVGLUITestFixture, "Compact heater faces fit actual 1 3 4 6 dev
     CHECK(lv_obj_get_style_text_font(value, LV_PART_MAIN)->line_height >=
           lv_xml_get_font_silent(nullptr, "noto_sans_12")->line_height);
     CHECK(lv_obj_get_style_text_font(caption, LV_PART_MAIN)->line_height >=
-          lv_xml_get_font_silent(nullptr, list ? "noto_sans_light_10" : "noto_sans_light_8")->line_height);
+          lv_xml_get_font_silent(nullptr, list ? "noto_sans_light_10" : "noto_sans_light_8")
+              ->line_height);
     CHECK(lv_obj_find_by_name(root, "heater_bank_footer") == nullptr);
     if (!list && !portrait && count == 3) {
         CHECK(lv_obj_get_style_text_font(value, LV_PART_MAIN)->line_height >=
               lv_xml_get_font_silent(nullptr, "noto_sans_20")->line_height);
     }
-    auto* setpoint = lv_obj_find_by_name(root, list ? "heater_bank_status" : "heater_bank_setpoint");
+    auto* setpoint =
+        lv_obj_find_by_name(root, list ? "heater_bank_status" : "heater_bank_setpoint");
     auto* power_label = lv_obj_find_by_name(root, "heater_bank_power");
     auto* device = lv_obj_find_by_name(root, "heater_bank_device_0");
     auto* primary = lv_obj_find_by_name(device, "heater_bank_primary");
@@ -379,7 +427,8 @@ TEST_CASE_METHOD(LVGLUITestFixture, "Compact heater faces fit actual 1 3 4 6 dev
         }
     }
     std::vector<std::pair<lv_subject_t*, int>> rungs;
-    for (const char* name : {"heater_bank_value_rung", "heater_bank_icon_rung", "heater_bank_label_rung"}) {
+    for (const char* name :
+         {"heater_bank_value_rung", "heater_bank_icon_rung", "heater_bank_label_rung"}) {
         auto* subject = lv_xml_get_subject(nullptr, name);
         REQUIRE(subject);
         rungs.emplace_back(subject, lv_subject_get_int(subject));
@@ -439,8 +488,8 @@ TEST_CASE_METHOD(LVGLUITestFixture, "Compact heater faces fit actual 1 3 4 6 dev
                     CHECK(box.y2 <= cell.y2);
                     lv_point_t text{};
                     lv_text_get_size(&text, lv_label_get_text(label),
-                        lv_obj_get_style_text_font(label, LV_PART_MAIN), 0, 0,
-                        LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+                                     lv_obj_get_style_text_font(label, LV_PART_MAIN), 0, 0,
+                                     LV_COORD_MAX, LV_TEXT_FLAG_NONE);
                     CHECK(text.x <= lv_obj_get_content_width(label));
                 }
                 if (list) {
@@ -451,7 +500,8 @@ TEST_CASE_METHOD(LVGLUITestFixture, "Compact heater faces fit actual 1 3 4 6 dev
                     lv_area_t name_box{}, power_box{}, icon_box{};
                     lv_obj_get_coords(caption, &name_box);
                     lv_obj_get_coords(power_label, &power_box);
-                    lv_obj_get_coords(lv_obj_find_by_name(device, "heater_bank_icon_slot"), &icon_box);
+                    lv_obj_get_coords(lv_obj_find_by_name(device, "heater_bank_icon_slot"),
+                                      &icon_box);
                     CHECK(target_box.x1 == value_box.x1);
                     CHECK(target_box.y1 > value_box.y2);
                     CHECK(name_box.y1 > target_box.y2);

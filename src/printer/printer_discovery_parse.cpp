@@ -3,7 +3,8 @@
 // Out-of-line PrinterDiscovery members: the object-list scan and config parsers.
 
 #include "chamber_heater_backend.h" // chamber::match, chamber::keyword_confidence
-#include "display_numbering.h"      // helix::ui::tool_label
+#include "chamber_iheater.h"
+#include "display_numbering.h" // helix::ui::tool_label
 #include "json_utils.h"
 #include "klipper_extruder_naming.h" // count_extruder_names
 #include "macro_patterns.h"
@@ -18,6 +19,56 @@
 #include <cstdlib>
 
 namespace helix {
+
+namespace {
+bool has_iheater_control(const PrinterDiscovery& hw, const nlohmann::json& config) {
+    namespace ih = chamber::iheater;
+    const auto& objects = hw.printer_objects();
+    const auto present = [&](const char* name) {
+        return std::find(objects.begin(), objects.end(), name) != objects.end();
+    };
+    if (!present(ih::controller) || !present(ih::primary) || !hw.has_macro("M141") ||
+        !hw.has_macro("iHEATER_CONTROL") || !config.contains(ih::controller) ||
+        !config.at(ih::controller).contains("variable_chamber_target")) {
+        return false;
+    }
+
+    // A printer may use M141 for a fan or an unrelated chamber heater. Require
+    // the configured handoff to the controller that reads this exact probe.
+    const auto body = [&](const char* macro) {
+        const auto section = config.find("gcode_macro " + hw.macro_config_name(macro));
+        if (section == config.end() || !section->is_object())
+            return std::string{};
+        const auto code = section->find("gcode");
+        return code != section->end() && code->is_string()
+                   ? text_io::to_upper(code->get<std::string>())
+                   : std::string{};
+    };
+    const auto set = body("M141");
+    const auto control = body("iHEATER_CONTROL");
+    // Match actual commands, not comments or a delayed job named _iHEATER_CONTROL.
+    bool writes_target = false;
+    bool invokes_control = false;
+    for (std::string_view lines = set; !lines.empty();) {
+        const auto end = lines.find('\n');
+        auto line = lines.substr(0, end);
+        lines = end == std::string_view::npos ? std::string_view{} : lines.substr(end + 1);
+        const auto first = line.find_first_not_of(" \t");
+        if (first == std::string_view::npos)
+            continue;
+        line.remove_prefix(first);
+        if (line.substr(0, line.find_first_of(" \t\r;#")) == "IHEATER_CONTROL")
+            invokes_control = writes_target;
+        if (line.find("SET_GCODE_VARIABLE MACRO=CHAMBER_VARS VARIABLE=CHAMBER_TARGET VALUE=") == 0)
+            writes_target = true;
+    }
+    return invokes_control && set.find("PARAMS.S") != std::string::npos &&
+           control.find("CHAMBER_TARGET") != std::string::npos &&
+           control.find("TEMPERATURE_SENSOR IHEATER_S") != std::string::npos &&
+           control.find("HEATER=IHEATER_H ") != std::string::npos &&
+           (control.find("IHEATER_H_1") == std::string::npos || present(ih::secondary));
+}
+} // namespace
 
 void PrinterDiscovery::parse_objects(const nlohmann::json& objects) {
     clear();
@@ -551,6 +602,13 @@ void PrinterDiscovery::parse_objects(const nlohmann::json& objects) {
         has_chamber_sensor_ = false;
     }
 
+    if (!has_chamber_heater_ && !has_chamber_sensor_ &&
+        std::find(printer_objects_.begin(), printer_objects_.end(), chamber::iheater::sensor) !=
+            printer_objects_.end()) {
+        has_chamber_sensor_ = true;
+        chamber_sensor_name_ = chamber::iheater::sensor;
+    }
+
     // [tool N] objects come from klipper-toolchanger, so a machine that does
     // not run it has none: a hotend changer driven by its own extra, or a
     // plain multi-extruder printer whose T<n> macros are the whole story.
@@ -699,8 +757,19 @@ void PrinterDiscovery::register_detected_ams_systems() {
 }
 
 void PrinterDiscovery::parse_config_keys(const nlohmann::json& config) {
+    if (chamber_heater_name_ == chamber::iheater::controller) {
+        has_chamber_heater_ = false;
+        chamber_heater_name_.clear();
+        chamber_heater_object_name_.clear();
+    }
     if (!config.is_object()) {
         return;
+    }
+    if (!has_chamber_heater_ && chamber_sensor_name_ == chamber::iheater::sensor &&
+        has_iheater_control(*this, config)) {
+        has_chamber_heater_ = true;
+        chamber_heater_name_ = chamber::iheater::controller;
+        chamber_heater_object_name_ = "CHAMBER_VARS";
     }
 
     // Extract kinematics from [printer] section

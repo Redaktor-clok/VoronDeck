@@ -9,8 +9,15 @@
     <lv_obj name="overlay_content"
             width="100%" flex_grow="1" style_pad_top="0" style_pad_left="0" style_pad_right="0"
             style_pad_bottom="#space_lg" scrollable="true" flex_flow="column">
-      <!-- All hardware settings live in a single grouped-list card (no section
-           headers in this overlay); the card owns the horizontal inset. -->
+      <setting_group name="group_nozzles">
+        <setting_group_header title="TOOLS"/>
+        <setting_dropdown_row name="row_nozzle_tool"
+                              label="Tool" icon="toolbox_outline" options="T0" callback="on_nozzle_tool_changed"/>
+        <setting_dropdown_row name="row_nozzle_diameter"
+                              label="Nozzle diameter" icon="nozzle"
+                              description="Nozzle selection is saved on this screen only. Klipper settings stay unchanged."
+                              dropdown_width="45%" options="Auto" callback="on_nozzle_diameter_changed"/>
+      </setting_group>
       <setting_group name="group_hardware">
         <!-- ================================================================== -->
         <!-- HARDWARE HEALTH (always visible — forensic surface for the user) -->

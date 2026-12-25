@@ -2677,9 +2677,11 @@ translations:
   Nozzle Temps: Nozzle Temps
   'Nozzle clean complete': 'Nozzle clean complete'
   Nozzle clog detected: Nozzle clog detected
+  Nozzle diameter: Nozzle diameter
   Nozzle did not reach {}°C — {} canceled: Nozzle did not reach {}°C — {} canceled
   Nozzle interval: Nozzle interval
   Nozzle min cannot exceed max: Nozzle min cannot exceed max
+  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: Nozzle selection is saved on this screen only. Klipper settings stay unchanged.
   Nozzle target set to {}°C: Nozzle target set to {}°C
   Nozzle temp must be 100-%d°C: Nozzle temp must be 100-%d°C
   Nozzle, bed, and chamber in one widget: Nozzle, bed, and chamber in one widget

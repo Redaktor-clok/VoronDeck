@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui_external_spool_overview.h"
+#include "ui_settings_material_temps.h"
+#include "ui_spool_canvas.h"
+#include "ui_update_queue.h"
+
 #include "../lvgl_ui_test_fixture.h"
 #include "../test_helpers/filament_panel_macro_harness.h"
-#include "../test_helpers/scoped_shared_resource.h"
-#include "material_settings_manager.h"
-#include "filament_catalog.h"
+#include "../test_helpers/iheater_discovery.h"
 #include "../test_helpers/material_settings_manager_test_access.h"
-#include <filesystem>
-#include <unistd.h>
+#include "../test_helpers/scoped_shared_resource.h"
+#include "filament_catalog.h"
 #include "helix-xml/src/xml/lv_xml.h"
+#include "material_settings_manager.h"
 #include "preset_materials.h"
 #include "settings_manager.h"
 #include "static_panel_registry.h"
 #include "temperature_controller.h"
 #include "theme_manager.h"
-#include "ui_settings_material_temps.h"
-#include "ui_update_queue.h"
-#include "ui_spool_canvas.h"
-#include "ui_external_spool_overview.h"
 #include "ui/ui_widget_helpers.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <unistd.h>
+
 #include "../catch_amalgamated.hpp"
 
 namespace {
@@ -68,9 +71,10 @@ struct MaterialSelectorHarness {
 };
 } // namespace
 
-TEST_CASE_METHOD(LVGLUITestFixture,
-                 "External overview displays the canonical material and independent local spool data",
-                 "[external-spool-overview][filament-material-selector][filament]") {
+TEST_CASE_METHOD(
+    LVGLUITestFixture,
+    "External overview displays the canonical material and independent local spool data",
+    "[external-spool-overview][filament-material-selector][filament]") {
     MaterialSelectorHarness h(*this);
     helix::ui::ExternalSpoolOverview overview;
     overview.init_subjects();
@@ -94,7 +98,8 @@ TEST_CASE_METHOD(LVGLUITestFixture,
         helix::AmsState::instance().set_external_spool_info_in_memory(slot);
         overview.refresh_spool();
         process_lvgl(10);
-        CHECK(ui_spool_canvas_get_fill_level(canvas) == Catch::Approx(grams < 0 ? 0 : grams / 1000));
+        CHECK(ui_spool_canvas_get_fill_level(canvas) ==
+              Catch::Approx(grams < 0 ? 0 : grams / 1000));
         CHECK(lv_color_eq(ui_spool_canvas_get_color(canvas), lv_color_hex(slot.color_rgb)));
         auto* amount = lv_obj_find_by_name(root, "external_overview_remaining");
         REQUIRE(amount);
@@ -118,9 +123,10 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     helix::AmsState::instance().clear_external_spool_info();
 }
 
-TEST_CASE_METHOD(LVGLUITestFixture,
-                 "Filament external spool is a ring with real live remaining and no invented full amount",
-                 "[filament-material-selector][filament][remaining-rings]") {
+TEST_CASE_METHOD(
+    LVGLUITestFixture,
+    "Filament external spool is a ring with real live remaining and no invented full amount",
+    "[filament-material-selector][filament][remaining-rings]") {
     MaterialSelectorHarness h(*this);
     auto* container = h.find("external_spool_container");
     REQUIRE(lv_obj_get_child_count(container) == 1);
@@ -136,21 +142,23 @@ TEST_CASE_METHOD(LVGLUITestFixture,
         helix::AmsState::instance().set_external_spool_info_in_memory(slot);
         helix::ui::UpdateQueue::instance().drain();
         process_lvgl(20);
-        CHECK(ui_spool_canvas_get_fill_level(canvas) == Catch::Approx(grams < 0 ? 0 : grams / 1000));
+        CHECK(ui_spool_canvas_get_fill_level(canvas) ==
+              Catch::Approx(grams < 0 ? 0 : grams / 1000));
         CHECK(lv_color_eq(ui_spool_canvas_get_color(canvas), lv_color_hex(slot.color_rgb)));
     }
     CHECK(h.panel.client.gcode_script_history().empty());
     helix::AmsState::instance().clear_external_spool_info();
 }
 
-TEST_CASE_METHOD(LVGLUITestFixture,
-                 "Filament material dropdown selects native presets without heating in both orientations",
-                 "[filament-material-selector][filament]") {
+TEST_CASE_METHOD(
+    LVGLUITestFixture,
+    "Filament material dropdown selects native presets without heating in both orientations",
+    "[filament-material-selector][filament]") {
     MaterialSelectorHarness h(*this);
-    const int nozzle_before = lv_subject_get_int(
-        h.panel.state.temperature_state().get_active_extruder_target_subject());
-    const int bed_before = lv_subject_get_int(
-        h.panel.state.temperature_state().get_bed_target_subject());
+    const int nozzle_before =
+        lv_subject_get_int(h.panel.state.temperature_state().get_active_extruder_target_subject());
+    const int bed_before =
+        lv_subject_get_int(h.panel.state.temperature_state().get_bed_target_subject());
     for (const bool portrait : {false, true, false}) {
         CAPTURE(portrait);
         lv_subject_set_int(lv_xml_get_subject(nullptr, "ui_is_portrait"), portrait ? 1 : 0);
@@ -160,7 +168,8 @@ TEST_CASE_METHOD(LVGLUITestFixture,
         auto* dropdown = h.find("filament_material_selector");
         CHECK(lv_dropdown_get_option_count(dropdown) >= helix::presets::kPresetCount + 1);
         for (const auto& material : *filament::materials())
-            CHECK(std::string(lv_dropdown_get_options(dropdown)).find(material.name) != std::string::npos);
+            CHECK(std::string(lv_dropdown_get_options(dropdown)).find(material.name) !=
+                  std::string::npos);
         const std::string options = lv_dropdown_get_options(dropdown);
         for (int slot = 0; slot < helix::presets::kPresetCount; ++slot) {
             CHECK(options.find(helix::presets::display_label(slot)) != std::string::npos);
@@ -169,7 +178,8 @@ TEST_CASE_METHOD(LVGLUITestFixture,
         for (const char* name : {"preset_pla", "preset_petg", "preset_abs", "preset_tpu",
                                  "preset_spool", "preset_grid", "spool_preset_cell"})
             CHECK(lv_obj_find_by_name(h.root, name) == nullptr);
-        for (const char* name : {"filament_heat_selected", "btn_cooldown", "btn_load", "btn_unload"})
+        for (const char* name :
+             {"filament_heat_selected", "btn_cooldown", "btn_load", "btn_unload"})
             h.find(name);
         auto* actions = h.find("filament_heat_actions");
         CHECK(lv_obj_get_height(actions) == theme_manager_get_spacing("button_height"));
@@ -194,8 +204,8 @@ TEST_CASE_METHOD(LVGLUITestFixture,
         helix::ui::UpdateQueue::instance().drain();
         CHECK(h.panel.panel->get_material() == 2);
         CHECK(lv_dropdown_get_selected(dropdown) == 3);
-        const std::string hardware_target_before = lv_subject_get_string(
-            lv_xml_get_subject(nullptr, "filament_nozzle_target"));
+        const std::string hardware_target_before =
+            lv_subject_get_string(lv_xml_get_subject(nullptr, "filament_nozzle_target"));
         // A current-only Klipper report must not turn the recommendation into
         // an unsent live target or a false Heating status.
         h.panel.state.update_from_status({{"extruder", {{"temperature", 26.0}}}});
@@ -204,21 +214,24 @@ TEST_CASE_METHOD(LVGLUITestFixture,
         int shown_current = 0, shown_target = -1;
         h.panel.panel->get_temp(&shown_current, &shown_target);
         CHECK(shown_target == nozzle_before);
-        CHECK(std::string(lv_subject_get_string(lv_xml_get_subject(nullptr, "filament_nozzle_target"))) ==
-              hardware_target_before);
+        CHECK(std::string(lv_subject_get_string(lv_xml_get_subject(
+                  nullptr, "filament_nozzle_target"))) == hardware_target_before);
         CHECK(std::string(lv_subject_get_string(lv_xml_get_subject(nullptr, "filament_status"))) ==
               lv_tr("Tap Heat to start preheating"));
         CHECK(h.panel.panel->get_material() == 2);
         CHECK(h.panel.client.gcode_script_history().empty());
-        CHECK(lv_subject_get_int(h.panel.state.temperature_state().get_active_extruder_target_subject()) ==
+        CHECK(lv_subject_get_int(
+                  h.panel.state.temperature_state().get_active_extruder_target_subject()) ==
               nozzle_before);
-        CHECK(lv_subject_get_int(h.panel.state.temperature_state().get_bed_target_subject()) == bed_before);
+        CHECK(lv_subject_get_int(h.panel.state.temperature_state().get_bed_target_subject()) ==
+              bed_before);
     }
 }
 
-TEST_CASE_METHOD(LVGLUITestFixture,
-                 "Filament Materials and Profiles opens the native material editor without commands",
-                 "[filament-material-selector][filament]") {
+TEST_CASE_METHOD(
+    LVGLUITestFixture,
+    "Filament Materials and Profiles opens the native material editor without commands",
+    "[filament-material-selector][filament]") {
     MaterialSelectorHarness h(*this);
     lv_obj_send_event(h.find("filament_material_profiles"), LV_EVENT_CLICKED, nullptr);
     helix::ui::UpdateQueue::instance().drain();
@@ -261,9 +274,10 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     CHECK(h.panel.client.gcode_script_history().empty());
 }
 
-TEST_CASE_METHOD(LVGLUITestFixture,
-                 "Returning from material profiles refreshes saved and reset recommendations without heating",
-                 "[filament-material-selector][filament]") {
+TEST_CASE_METHOD(
+    LVGLUITestFixture,
+    "Returning from material profiles refreshes saved and reset recommendations without heating",
+    "[filament-material-selector][filament]") {
     MaterialSelectorHarness h(*this);
     int slot = -1;
     for (int i = 0; i < helix::presets::kPresetCount; ++i) {
@@ -308,14 +322,15 @@ TEST_CASE_METHOD(LVGLUITestFixture,
         const auto updated = helix::presets::slot_temps(slot);
         REQUIRE(updated.has_value());
         const std::string temps_subject = "preset_material_" + std::to_string(slot) + "_temps";
-        CHECK(std::string(lv_subject_get_string(lv_xml_get_subject(nullptr, temps_subject.c_str()))) ==
-              helix::presets::temp_label(slot));
-        const std::string preview = lv_subject_get_string(
-            lv_xml_get_subject(nullptr, "filament_material_nozzle_temp"));
+        CHECK(std::string(lv_subject_get_string(lv_xml_get_subject(
+                  nullptr, temps_subject.c_str()))) == helix::presets::temp_label(slot));
+        const std::string preview =
+            lv_subject_get_string(lv_xml_get_subject(nullptr, "filament_material_nozzle_temp"));
         CHECK(preview.find(std::to_string(updated->nozzle)) != std::string::npos);
         CHECK(lv_dropdown_get_selected(dropdown) == static_cast<uint32_t>(slot + 1));
         CHECK(h.panel.client.gcode_script_history().empty());
-        CHECK(lv_subject_get_int(h.panel.state.temperature_state().get_active_extruder_target_subject()) == 0);
+        CHECK(lv_subject_get_int(
+                  h.panel.state.temperature_state().get_active_extruder_target_subject()) == 0);
     };
     assert_refreshed();
     CHECK(helix::presets::slot_temps(slot)->nozzle == before->nozzle + 7);
@@ -324,9 +339,10 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     assert_refreshed();
 }
 
-TEST_CASE_METHOD(LVGLUITestFixture,
-                 "Explicit Heat uses only selected native material and refuses blocked or missing selection",
-                 "[filament-material-selector][filament][selected-heat]") {
+TEST_CASE_METHOD(
+    LVGLUITestFixture,
+    "Explicit Heat uses only selected native material and refuses blocked or missing selection",
+    "[filament-material-selector][filament][selected-heat]") {
     const bool portrait = GENERATE(false, true);
     const int slot = GENERATE(1, 2);
     MaterialSelectorHarness h(*this);
@@ -370,7 +386,8 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     bool selected_nozzle_sent = false;
     for (const auto& script : scripts) {
         if (script.find("SET_HEATER_TEMPERATURE HEATER=extruder TARGET=") != std::string::npos) {
-            CHECK(script.find("TARGET=" + std::to_string(temperatures->nozzle)) != std::string::npos);
+            CHECK(script.find("TARGET=" + std::to_string(temperatures->nozzle)) !=
+                  std::string::npos);
             selected_nozzle_sent = true;
         }
         CHECK(script.find("LOAD_FILAMENT") == std::string::npos);
@@ -383,7 +400,7 @@ namespace {
 struct SelectedProfileStore {
     std::string previous = helix::printer::detail::user_overlay_dir_ref();
     std::filesystem::path path = std::filesystem::temp_directory_path() /
-        ("helix_selected_profile_" + std::to_string(::getpid()));
+                                 ("helix_selected_profile_" + std::to_string(::getpid()));
     SelectedProfileStore() {
         std::filesystem::remove_all(path);
         std::filesystem::create_directories(path);
@@ -408,17 +425,19 @@ int option_index(lv_obj_t* dropdown, const std::string& wanted) {
         const auto end = options.find('\n', start);
         if (options.substr(start, end == std::string::npos ? end : end - start) == wanted)
             return index;
-        if (end == std::string::npos) break;
+        if (end == std::string::npos)
+            break;
         start = end + 1;
         ++index;
     }
     return -1;
 }
-}
+} // namespace
 
-TEST_CASE_METHOD(LVGLUITestFixture,
-                 "Custom profiles survive dropdown refresh and heat only through native explicit action",
-                 "[filament-material-selector][selected-heat][custom-profile]") {
+TEST_CASE_METHOD(
+    LVGLUITestFixture,
+    "Custom profiles survive dropdown refresh and heat only through native explicit action",
+    "[filament-material-selector][selected-heat][custom-profile]") {
     const int route = GENERATE(0, 1, 2, 3); // direct, declared, unknown, declared with limit
     SelectedProfileStore store;
     auto& settings = helix::MaterialSettingsManager::instance();
@@ -438,7 +457,9 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     discovery.parse_objects(nlohmann::json{"extruder", "heater_bed", "gcode_macro HEAT_PROFILE"});
     h.panel.state.set_hardware(discovery);
     if (route == 1 || route == 3)
-        h.panel.cache_macros({{"HEAT_PROFILE", "M118 {params.NOZZLE_TEMP} {params.BED_TEMP} {params.CHAMBER_TEMP}"}});
+        h.panel.cache_macros(
+            {{"HEAT_PROFILE",
+              "M118 {params.NOZZLE_TEMP} {params.BED_TEMP} {params.CHAMBER_TEMP}"}});
     else
         helix::MacroParamCache::instance().clear();
     lv_subject_set_int(lv_xml_get_subject(nullptr, "nav_buttons_enabled"), 1);
@@ -469,7 +490,8 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     CHECK(lv_dropdown_get_selected(dropdown) == option_index(dropdown, "My Profile"));
     CHECK(std::string(lv_subject_get_string(summary)).find("245") != std::string::npos);
     CHECK(h.panel.client.gcode_script_history().empty());
-    CHECK(lv_subject_get_int(h.panel.state.temperature_state().get_active_extruder_target_subject()) == 0);
+    CHECK(lv_subject_get_int(
+              h.panel.state.temperature_state().get_active_extruder_target_subject()) == 0);
     h.panel.client.clear_gcode_script_history();
     lv_obj_send_event(h.find("filament_heat_selected"), LV_EVENT_CLICKED, nullptr);
     helix::ui::UpdateQueue::instance().drain();
@@ -483,23 +505,26 @@ TEST_CASE_METHOD(LVGLUITestFixture,
             bed |= script.find("HEATER=heater_bed TARGET=85") != std::string::npos;
             CHECK(script.find("chamber") == std::string::npos);
         }
-        CHECK(nozzle); CHECK(bed);
+        CHECK(nozzle);
+        CHECK(bed);
     } else if (route == 1 || route == 3) {
         REQUIRE(scripts.size() == 1);
         CHECK(scripts[0].find("HEAT_PROFILE") == 0);
         CHECK(scripts[0].find("NOZZLE_TEMP=245") != std::string::npos);
         CHECK(scripts[0].find("BED_TEMP=85") != std::string::npos);
-        CHECK(scripts[0].find(route == 3 ? "CHAMBER_TEMP=80" : "CHAMBER_TEMP=50") != std::string::npos);
+        CHECK(scripts[0].find(route == 3 ? "CHAMBER_TEMP=80" : "CHAMBER_TEMP=50") !=
+              std::string::npos);
     } else {
         CHECK(scripts == std::vector<std::string>{"HEAT_PROFILE"});
     }
     CHECK(filament::find_material("My Profile")->chamber_temp_c == *definition.chamber_temp);
 }
 
-TEST_CASE_METHOD(LVGLUITestFixture,
-                 "Selected profile chamber recommendation uses native M141 or heater only on Heat",
-                 "[filament-material-selector][selected-heat][custom-profile][chamber][m141]") {
-    const int route = GENERATE(0, 1, 2); // M141, direct heater, absent chamber
+TEST_CASE_METHOD(
+    LVGLUITestFixture,
+    "Selected profile chamber recommendation uses native M141 or heater only on Heat",
+    "[filament-material-selector][selected-heat][custom-profile][chamber][m141][iheater]") {
+    const int route = GENERATE(0, 1, 2, 3, 4); // M141, direct, absent, iHeater, unrelated M141
     CAPTURE(route);
     SelectedProfileStore store;
     filament::MaterialOverride definition;
@@ -507,28 +532,38 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     definition.nozzle_max = 240;
     definition.bed_temp = 85;
     definition.chamber_temp = 50;
-    REQUIRE(helix::MaterialSettingsManager::instance().save_user_profile("Chamber Profile", definition));
+    REQUIRE(helix::MaterialSettingsManager::instance().save_user_profile("Chamber Profile",
+                                                                         definition));
     auto& settings = helix::SettingsManager::instance();
     struct RestoreAssignment {
         helix::SettingsManager& settings;
         std::string previous;
-        ~RestoreAssignment() { settings.set_chamber_heater_assignment(previous); }
+        ~RestoreAssignment() {
+            settings.set_chamber_heater_assignment(previous);
+        }
     } restore{settings, settings.get_chamber_heater_assignment()};
     settings.set_chamber_heater_assignment("auto");
     MaterialSelectorHarness h(*this);
     nlohmann::json objects = {"extruder", "heater_bed"};
-    if (route != 2) objects.push_back("heater_generic chamber_heater");
-    if (route == 0) objects.push_back("gcode_macro M141");
+    if (route < 2)
+        objects.push_back("heater_generic chamber_heater");
+    if (route == 0)
+        objects.push_back("gcode_macro M141");
     helix::PrinterDiscovery discovery;
     discovery.parse_objects(objects);
+    if (route >= 3)
+        discovery = helix::test::iheater_discovery(route == 4);
     h.panel.state.set_hardware(discovery);
     if (route == 0) {
-        h.panel.cache_macros({{"M141",
-            "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET={params.S|default(0)}"}});
+        h.panel.cache_macros(
+            {{"M141",
+              "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET={params.S|default(0)}"}});
         REQUIRE(helix::MacroParamCache::instance().has_macro("m141"));
     }
     REQUIRE(h.controller.get().resolved_name(helix::HeaterType::Chamber) ==
-            (route == 2 ? "" : "heater_generic chamber_heater"));
+            (route < 2    ? "heater_generic chamber_heater"
+             : route == 3 ? "gcode_macro CHAMBER_VARS"
+                          : ""));
     lv_subject_set_int(lv_xml_get_subject(nullptr, "nav_buttons_enabled"), 1);
     auto* dropdown = h.find("filament_material_selector");
     const int index = option_index(dropdown, "Chamber Profile");
@@ -538,15 +573,16 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     lv_obj_send_event(dropdown, LV_EVENT_VALUE_CHANGED, nullptr);
     process_lvgl(10);
     CHECK(h.panel.client.gcode_script_history().empty());
-    CHECK(std::string(lv_subject_get_string(lv_xml_get_subject(nullptr,
-        "filament_material_profile_summary"))).find("50") != std::string::npos);
+    CHECK(std::string(lv_subject_get_string(
+                          lv_xml_get_subject(nullptr, "filament_material_profile_summary")))
+              .find("50") != std::string::npos);
     lv_obj_send_event(h.find("filament_heat_selected"), LV_EVENT_CLICKED, nullptr);
     helix::ui::UpdateQueue::instance().drain();
     process_lvgl(20);
-    auto expected = std::vector<std::string>{
-        "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=240",
-        "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=85"};
-    if (route == 0) expected.push_back("M141 S50");
+    auto expected = std::vector<std::string>{"SET_HEATER_TEMPERATURE HEATER=extruder TARGET=240",
+                                             "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=85"};
+    if (route == 0 || route == 3)
+        expected.push_back("M141 S50");
     if (route == 1)
         expected.push_back("SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=50");
     CHECK(h.panel.client.gcode_script_history() == expected);

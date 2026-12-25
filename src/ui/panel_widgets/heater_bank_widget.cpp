@@ -11,6 +11,7 @@
 #include "ui_utils.h"
 
 #include "app_globals.h"
+#include "chamber_iheater.h"
 #include "config.h"
 #include "device_display_name.h"
 #include "heater_bank_layout.h"
@@ -181,6 +182,11 @@ std::vector<std::string> HeaterBankWidget::inventory() const {
     for (const auto& name : state_.get_discovery().heaters())
         if (controllable_heater_id(name))
             result.push_back(name);
+    const auto& temps = state_.temperature_state();
+    if (temps.chamber_temperature_source() == chamber::iheater::sensor &&
+        (temps.chamber_heater_name().empty() ||
+         temps.chamber_heater_name() == chamber::iheater::controller))
+        result.emplace_back(chamber::iheater::sensor);
     std::sort(result.begin(), result.end());
     result.erase(std::unique(result.begin(), result.end()), result.end());
     return result;
@@ -286,6 +292,9 @@ void HeaterBankWidget::rebuild_rows() {
         if (name == "heater_bed") {
             current = temps.get_bed_temp_subject(current_life);
             target = temps.get_bed_target_subject(target_life);
+        } else if (name == chamber::iheater::sensor) {
+            current = temps.get_chamber_temp_subject(current_life);
+            target = temps.get_chamber_target_subject(target_life);
         } else if (name.rfind("extruder", 0) == 0) {
             current = temps.get_extruder_temp_subject(name, current_life);
             target = temps.get_extruder_target_subject(name, target_life);
@@ -304,7 +313,7 @@ void HeaterBankWidget::rebuild_rows() {
             display = lv_tr("Bed");
         else if (auto it = temps.extruders().find(name); it != temps.extruders().end())
             display = it->second.display_name;
-        else if (name.rfind("heater_generic ", 0) == 0)
+        else if (name.rfind("heater_generic ", 0) == 0 || name == chamber::iheater::sensor)
             display = extract_device_suffix(name);
         names.set_string(row->index, display);
         nozzles.set_int(row->index,
@@ -318,7 +327,7 @@ void HeaterBankWidget::rebuild_rows() {
             power_life = temps.get_subjects_lifetime();
         } else if (name.rfind("extruder", 0) == 0)
             power = temps.get_extruder_power_subject(name, power_life);
-        else
+        else if (name != chamber::iheater::sensor)
             power = sensors.get_power_subject(name, power_life);
         if (power) {
             row->power = lv_subject_get_int(power);
@@ -548,13 +557,21 @@ void HeaterBankWidget::open_target(Row& row) {
     auto* controller = get_temperature_controller();
     if (!controller)
         return;
-    keypad_heater = row.name;
+    namespace ih = chamber::iheater;
+    // Element readings are diagnostic. Only the chamber row sets a target.
+    if (ih::is_element(row.name) && state_.get_discovery().chamber_sensor_name() == ih::sensor)
+        return;
+    const bool air = row.name == ih::sensor;
+    if (air && controller->resolved_name(HeaterType::Chamber) != ih::controller)
+        return;
+    keypad_heater = air ? ih::controller : row.name;
     ui_keypad_config_t cfg = {
         .initial_value = row.target / 10.0f,
         .min_value = 0.0f,
-        .max_value = controller->keypad_max_for(
-            row.name, row.name.rfind("extruder", 0) == 0 ? 300.0f : 120.0f),
-        .title_label = keypad_heater.c_str(),
+        .max_value = air ? controller->effective_keypad_max(HeaterType::Chamber, ih::max_celsius)
+                         : controller->keypad_max_for(
+                               row.name, row.name.rfind("extruder", 0) == 0 ? 300.0f : 120.0f),
+        .title_label = air ? lv_tr("Chamber") : keypad_heater.c_str(),
         .unit_label = "\u00B0C",
         .allow_decimal = false,
         .allow_negative = false,
@@ -563,7 +580,8 @@ void HeaterBankWidget::open_target(Row& row) {
     };
     ui_keypad_show(&cfg);
 #if !defined(HELIX_PLATFORM_ESP32)
-    ui_keypad_offer_pid(row.name, screen_);
+    if (!air)
+        ui_keypad_offer_pid(row.name, screen_);
 #endif
 }
 

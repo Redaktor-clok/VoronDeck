@@ -13,6 +13,7 @@
 #include "ui_temperature_utils.h"
 
 #include "chamber_heater_backend.h"
+#include "chamber_iheater.h"
 #include "display_numbering.h"
 #include "klipper_extruder_naming.h"
 #include "lvgl.h"
@@ -655,9 +656,12 @@ void PrinterTemperatureState::update_from_status(const nlohmann::json& status) {
         // that target flows through the cooling-fan branch below instead and
         // is neutralized by the resting-target comparison in
         // chamber_effective_setpoint().
-        if (chamber_heater_name_.rfind("temperature_fan ", 0) != 0 && chamber.contains("target") &&
-            chamber["target"].is_number()) {
-            int target_deci = helix::units::json_to_decidegrees(chamber, "target");
+        const auto* field = chamber_heater_name_ == helix::chamber::iheater::controller
+                                ? helix::chamber::iheater::target
+                                : "target";
+        if (chamber_heater_name_.rfind("temperature_fan ", 0) != 0 && chamber.contains(field) &&
+            chamber[field].is_number()) {
+            int target_deci = helix::units::json_to_decidegrees(chamber, field);
             if (lv_subject_get_int(&chamber_target_) != target_deci) {
                 lv_subject_set_int(&chamber_target_, target_deci);
                 spdlog::trace("[PrinterTemperatureState] Chamber target: {}.{}C", target_deci / 10,

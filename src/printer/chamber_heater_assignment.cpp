@@ -4,6 +4,7 @@
 #include "chamber_heater_assignment.h"
 
 #include "chamber_heater_backend.h"
+#include "chamber_iheater.h"
 #include "printer_capabilities_state.h"
 #include "printer_discovery.h"
 #include "printer_temperature_state.h"
@@ -45,7 +46,16 @@ std::string resolve(const std::string& assignment, const std::string& discovered
 } // namespace
 
 std::string resolve_heater(const std::string& assignment, const PrinterDiscovery& discovery) {
-    return resolve(assignment, discovery.chamber_heater_name(), discovery, "heater");
+    const auto& detected = discovery.chamber_heater_name();
+    const auto name = resolve(assignment, detected, discovery, "heater");
+    // Older configurations may name one element directly. Keep the saved choice
+    // intact, but never bypass its paired controller or treat a probe as a heater.
+    if (name == iheater::sensor)
+        return {};
+    if (name == iheater::controller ||
+        (iheater::is_element(name) && discovery.chamber_sensor_name() == iheater::sensor))
+        return detected == iheater::controller ? detected : "";
+    return name;
 }
 
 std::string resolve_sensor(const std::string& assignment, const PrinterDiscovery& discovery) {

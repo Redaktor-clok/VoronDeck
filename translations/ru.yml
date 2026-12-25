@@ -2823,9 +2823,11 @@ translations:
   Nozzle Temps: Темп. сопел
   Nozzle clean complete: Очистка сопла завершена
   Nozzle clog detected: Обнаружено засорение сопла
+  Nozzle diameter: Диаметр сопла
   Nozzle did not reach {}°C — {} canceled: Сопло не нагрелось до {}°C — «{}» отменено
   Nozzle interval: 'Интервал сопла'
   Nozzle min cannot exceed max: Минимум сопла не может превышать максимум
+  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: Выбор сохраняется только на экране. Настройки Klipper не меняются.
   Nozzle target set to {}°C: Целевая температура сопла {}°C
   Nozzle temp must be 100-%d°C: Температура сопла должна быть 100-%d°C
   Nozzle, bed, and chamber in one widget: Сопло, стол и камера в одном виджете

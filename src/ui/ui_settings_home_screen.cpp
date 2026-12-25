@@ -5,6 +5,7 @@
 #include "ui_toast_manager.h"
 
 #include "app_globals.h"
+#include "chamber_iheater.h"
 #include "config.h"
 #include "device_display_name.h"
 #include "observer_factory.h"
@@ -182,6 +183,12 @@ void HomeScreenSettingsOverlay::refresh_inventory() {
     for (const auto& [id, extruder] : printer.temperature_state().extruders()) {
         heaters[id] = extruder.display_name;
     }
+
+    const auto& temps = printer.temperature_state();
+    if (temps.chamber_temperature_source() == chamber::iheater::sensor &&
+        (temps.chamber_heater_name().empty() ||
+         temps.chamber_heater_name() == chamber::iheater::controller))
+        heaters[chamber::iheater::sensor] = extract_device_suffix(chamber::iheater::sensor);
 
     std::vector<DeviceRow> passive_rows;
     for (const auto& sensor : sensors::TemperatureSensorManager::instance().get_sensors_sorted()) {

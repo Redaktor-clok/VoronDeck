@@ -199,6 +199,11 @@ CpuInfo parse_cpuinfo(const std::string& content);
  */
 bool full_style_effects_allowed(PlatformTier tier);
 
+/// Avoid extra full-surface blends on CPU-rendered, in-order ARM boards.
+constexpr bool prefer_light_transitions(bool efficiency_cores_only, bool gpu_accelerated) {
+    return efficiency_cores_only && !gpu_accelerated;
+}
+
 /**
  * @brief Convert PlatformTier to string representation
  *

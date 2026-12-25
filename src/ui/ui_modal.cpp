@@ -452,7 +452,7 @@ void ModalStack::animate_entrance(lv_obj_t* dialog) {
     // of a full-screen fade plus a scaled dialog (an ARGB layer and a transformed
     // blit) costs more than the frame budget.
     if (!DisplaySettingsManager::instance().get_animations_enabled() ||
-        !helix::ui::full_style_effects_active()) {
+        !helix::ui::full_style_effects_active() || helix::ui::light_transitions_active()) {
         lv_obj_set_style_opa(backdrop, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_transform_scale(dialog, kModalScaleEnd, LV_PART_MAIN);
         lv_obj_set_style_opa(dialog, LV_OPA_COVER, LV_PART_MAIN);
@@ -576,7 +576,7 @@ void ModalStack::animate_exit(lv_obj_t* backdrop, lv_obj_t* dialog) {
 
     // Same rule as animate_entrance: no animation, or too costly on this tier
     if (!DisplaySettingsManager::instance().get_animations_enabled() ||
-        !helix::ui::full_style_effects_active()) {
+        !helix::ui::full_style_effects_active() || helix::ui::light_transitions_active()) {
         lv_obj_set_style_transform_scale(dialog, kModalScaleEnd, LV_PART_MAIN);
         lv_obj_set_style_opa(dialog, LV_OPA_COVER, LV_PART_MAIN);
         spdlog::debug("[ModalStack] Exit without animation - hiding, finishing next tick");

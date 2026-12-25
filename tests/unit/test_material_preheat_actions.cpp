@@ -7,6 +7,7 @@
 #include "../lvgl_ui_test_fixture.h"
 #include "../test_helpers/filament_panel_macro_harness.h"
 #include "../test_helpers/filament_panel_test_access.h"
+#include "../test_helpers/iheater_discovery.h"
 #include "../test_helpers/preheat_widget_test_access.h"
 #include "../test_helpers/scoped_shared_resource.h"
 #include "../test_helpers/toolchanger_test_helper.h"
@@ -302,6 +303,28 @@ TEST_CASE_METHOD(LVGLUITestFixture,
           Scripts{"SET_HEATER_TEMPERATURE HEATER=extruder TARGET=250",
                   "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=105",
                   "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=45", "HEAT_ABS"});
+}
+
+TEST_CASE_METHOD(LVGLUITestFixture,
+                 "Home applies iHeater profile air temperature and clears it on cooldown",
+                 "[material_preheat][preheat][chamber][iheater]") {
+    MaterialSettingsScope settings;
+    Harness h;
+    helix_test::ScopedSharedResource<helix::TemperatureController> controller(
+        std::make_shared<helix::TemperatureController>(h.state, &h.api));
+    helix::MaterialSettingsManager::instance().set_override("ABS", abs_override(std::nullopt));
+    h.state.set_hardware(helix::test::iheater_discovery());
+    helix::PreheatWidget widget(h.state);
+    widget.set_config({{"material_index", 2}});
+    h.client.clear_gcode_script_history();
+    WidgetAccess::handle_apply(widget);
+    CHECK(h.client.gcode_script_history() ==
+          Scripts{"SET_HEATER_TEMPERATURE HEATER=extruder TARGET=250",
+                  "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=105", "M141 S45"});
+    WidgetAccess::handle_cooldown(widget);
+    const auto script = h.client.last_send_script();
+    CHECK(script.find("M141 S0") != std::string::npos);
+    CHECK(script.find("iHeater_H") == std::string::npos);
 }
 
 TEST_CASE_METHOD(LVGLUITestFixture,

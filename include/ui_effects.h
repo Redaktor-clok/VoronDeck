@@ -160,4 +160,6 @@ void defocus_tree(lv_obj_t* obj);
 /// "platform_tier" subject; true until that subject is registered.
 bool full_style_effects_active();
 
+bool light_transitions_active();
+
 } // namespace helix::ui

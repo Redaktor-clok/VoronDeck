@@ -11,6 +11,7 @@
 #include "app_globals.h"
 #include "board_identity.h"
 #include "chamber_heater_backend.h"
+#include "chamber_iheater.h"
 #include "config.h"
 #include "enclosure_top.h"
 #include "firmware_fault_codes.h"
@@ -1366,6 +1367,10 @@ json MoonrakerDiscoverySequence::build_subscription_objects(const PrinterDiscove
     subscription_objects["gcode_macro _START_PRINT"] = json::array({"print_started"});
     subscription_objects["gcode_macro START_PRINT"] = json::array({"preparation_done"});
     subscription_objects["gcode_macro _HELIX_STATE"] = json::array({"print_started"});
+    if (hw.chamber_heater_name() == helix::chamber::iheater::controller) {
+        subscription_objects[helix::chamber::iheater::controller] =
+            json::array({helix::chamber::iheater::target});
+    }
 
     // The active print-start profile may declare a status object that carries
     // structured pre-print phase state. The profile owns which object (and

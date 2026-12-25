@@ -4,6 +4,7 @@
 #include "ui_temperature_utils.h"
 
 #include "app_globals.h"
+#include "chamber_iheater.h"
 #include "config.h"
 #include "lvgl.h"
 #include "moonraker_types.h"
@@ -273,10 +274,16 @@ HeaterDisplayResult heater_display(int current_deci, int target_deci) {
 // Used by cooldown's multi-line gcode batch and IMoonrakerAPI::set_temperature().
 const char* build_heater_gcode(const std::string& heater_full_name, int target_deci, char* buffer,
                                size_t buffer_size, bool use_m141) {
-    if (heater_full_name.empty()) {
+    if (heater_full_name.empty() || heater_full_name == chamber::iheater::sensor) {
         return nullptr;
     }
 
+    if (heater_full_name == chamber::iheater::controller) {
+        if (target_deci < 0 || target_deci > chamber::iheater::max_celsius * 10 ||
+            (target_deci != 0 && !use_m141))
+            return nullptr;
+        use_m141 = true; // Default Cool Down must clear the controller's setpoint.
+    }
     if (use_m141) {
         std::snprintf(buffer, buffer_size, "M141 S%d", deci_to_degrees(target_deci));
         return buffer;
@@ -442,7 +449,9 @@ std::string resolve_cooldown_gcode(const helix::PrinterTemperatureState& temps) 
     // hidden from home. Cooling down must still switch those heaters off.
     for (const auto& sensor : sensors::TemperatureSensorManager::instance().get_sensors()) {
         if (sensor.type != sensors::TemperatureSensorType::HEATER_GENERIC ||
-            sensor.klipper_name == temps.chamber_heater_name()) {
+            sensor.klipper_name == temps.chamber_heater_name() ||
+            (temps.chamber_heater_name() == chamber::iheater::controller &&
+             chamber::iheater::is_element(sensor.klipper_name))) {
             continue;
         }
         constexpr size_t prefix_length = sizeof("heater_generic ") - 1;

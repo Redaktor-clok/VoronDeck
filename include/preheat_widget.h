@@ -70,9 +70,11 @@ class PreheatWidget : public PanelWidget {
     ObserverGuard extruder_target_obs_;
     SubjectLifetime bed_target_lifetime_;
     ObserverGuard bed_target_obs_;
+    ObserverGuard chamber_target_obs_;
     ObserverGuard language_obs_;
     int cached_extruder_target_ = 0;
     int cached_bed_target_ = 0;
+    int cached_chamber_target_ = 0;
 
     int tool_target_ = -1; // -1 = all heads, 0..N = an index into ToolState::heated_heads()
 

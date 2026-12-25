@@ -4,6 +4,10 @@
 #include "ui_effects.h"
 
 #include "backdrop_blur.h"
+#if defined(__linux__) && !defined(HELIX_PLATFORM_ESP32)
+#include "display_backend.h"
+#include "display_manager.h"
+#endif
 #include "display_settings_manager.h"
 #include "helix-xml/src/xml/lv_xml.h"
 #include "platform_capabilities.h"
@@ -268,6 +272,10 @@ lv_obj_t* create_fullscreen_backdrop(lv_obj_t* parent, lv_opa_t opacity) {
         return nullptr;
     }
 
+    if (light_transitions_active()) {
+        return create_dim_layer(parent, opacity);
+    }
+
     // Try blurred backdrop first (snapshot + blur + image widget)
     lv_obj_t* blurred = create_blurred_backdrop(parent, opacity);
     if (blurred) {
@@ -294,6 +302,17 @@ void defocus_tree(lv_obj_t* obj) {
         defocus_tree(lv_obj_get_child(obj, i));
     }
     lv_group_remove_obj(obj);
+}
+
+bool light_transitions_active() {
+#if defined(__linux__) && !defined(HELIX_PLATFORM_ESP32)
+    static const bool efficiency = PlatformCapabilities::detect().efficiency_cores_only;
+    const auto* dm = DisplayManager::instance();
+    const auto* backend = dm ? dm->backend() : nullptr;
+    return backend && prefer_light_transitions(efficiency, backend->is_gpu_accelerated());
+#else
+    return false;
+#endif
 }
 
 bool full_style_effects_active() {

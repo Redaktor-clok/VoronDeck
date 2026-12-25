@@ -3,6 +3,7 @@
 
 #include "printer_image_widget.h"
 
+#include "ui_effects.h"
 #include "ui_event_safety.h"
 #include "ui_fan_control_overlay.h"
 #include "ui_icon_codepoints.h"
@@ -742,7 +743,7 @@ void PrinterImageWidget::update_callouts() {
                                     fan_buf));
 
     const bool animate = DisplaySettingsManager::instance().get_animations_enabled();
-    set_glow_pulse(bed_heating && animate);
+    set_glow_pulse(bed_heating && animate && !helix::ui::light_transitions_active());
     // Restarting a spin resets its rotation, so only a speed or preference
     // change touches it, never a temperature tick.
     const int spin = animate ? fan : 0;

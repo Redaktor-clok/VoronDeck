@@ -6,6 +6,7 @@
 #include "ui_temperature_utils.h"
 
 #include "app_globals.h"
+#include "chamber_iheater.h"
 #include "fan_gcode.h"
 #include "gcode_classify.h"
 #include "gcode_homing.h"
@@ -63,9 +64,29 @@ void MoonrakerAPI::set_temperature(const std::string& heater, double temperature
     // The safety-limit validation above still bounds the target — M141 is just an
     // alternate transport for the same already-validated temperature.
     const auto& macros = helix::MacroParamCache::instance();
-    const bool use_m141 = helix::ui::temperature::chamber_uses_m141(
-        heater, state_.temperature_state().chamber_heater_name(), macros.has_macro("m141"),
-        macros.macro_sets_target("m141", heater));
+    namespace ih = helix::chamber::iheater;
+    const auto& chamber = state_.temperature_state().chamber_heater_name();
+    if (heater == ih::sensor ||
+        (ih::is_element(heater) && state_.get_discovery().chamber_sensor_name() == ih::sensor)) {
+        report_validation_error(on_error, "set_temperature", "iHeater is managed by M141",
+                                "Select the chamber to set the air temperature.");
+        return;
+    }
+    // M141 on iHeater writes a variable, so generic heater-target matching
+    // cannot detect it. Discovery verified both macro bodies before assigning it.
+    const bool iheater = heater == ih::controller;
+    if (iheater &&
+        (chamber != heater || state_.get_discovery().chamber_heater_name() != heater ||
+         temperature < 0 ||
+         temperature > std::min({ih::max_celsius, safety_limits_.max_temp_for(ih::primary),
+                                 safety_limits_.max_temp_for(ih::secondary)}))) {
+        report_validation_error(on_error, "set_temperature", "Invalid iHeater chamber target",
+                                "Check the chamber assignment and temperature limit.");
+        return;
+    }
+    const bool use_m141 = iheater || helix::ui::temperature::chamber_uses_m141(
+                                         heater, chamber, macros.has_macro("m141"),
+                                         macros.macro_sets_target("m141", heater));
 
     char gcode_buf[128];
     const char* gcode = helix::ui::temperature::build_heater_gcode(

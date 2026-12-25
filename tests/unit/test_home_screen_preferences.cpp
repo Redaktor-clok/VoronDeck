@@ -3,6 +3,7 @@
 #include "../test_helpers/config_test_access.h"
 #include "../test_helpers/mock_config_storage.h"
 #include "home_screen_preferences.h"
+#include "nozzle_preferences.h"
 
 #include <memory>
 
@@ -25,6 +26,15 @@ class HomePreferencesFixture : public HelixTestFixture {
                                            {{"printer-a", {{"moonraker_host", "192.0.2.1"}}},
                                             {"printer-b", {{"moonraker_host", "192.0.2.2"}}}}}};
         ConfigTestAccess::active_printer_id(config) = "printer-a";
+    }
+
+    helix::test::MockConfigStorage* use_memory_storage() {
+        auto storage = std::make_unique<helix::test::MockConfigStorage>();
+        auto* backend = storage.get();
+        backend->small = true; // No file backup side effects in this in-memory test.
+        config.set_storage(std::move(storage));
+        ConfigTestAccess::path(config) = "memory-home-preferences.json";
+        return backend;
     }
 };
 
@@ -50,7 +60,8 @@ TEST_CASE_METHOD(HomePreferencesFixture,
     const auto before = ConfigTestAccess::data(config);
     CHECK_FALSE(preferences.is_visible(DeviceKind::Heater, "heater_generic extra", false));
     CHECK(preferences.is_visible(DeviceKind::Heater, "extruder", true));
-    CHECK_FALSE(preferences.is_visible(DeviceKind::PassiveSensor, "temperature_sensor driver", false));
+    CHECK_FALSE(
+        preferences.is_visible(DeviceKind::PassiveSensor, "temperature_sensor driver", false));
     CHECK(ConfigTestAccess::data(config) == before);
 
     preferences.set_visible(DeviceKind::Heater, "extruder", false);
@@ -63,7 +74,8 @@ TEST_CASE_METHOD(HomePreferencesFixture,
     CHECK_FALSE(preferences.is_visible(DeviceKind::Heater, "heater_generic extra", true));
     REQUIRE(config.set_active_printer("printer-b"));
     CHECK(preferences.is_visible(DeviceKind::Heater, "extruder", true));
-    CHECK_FALSE(preferences.is_visible(DeviceKind::PassiveSensor, "temperature_sensor driver", false));
+    CHECK_FALSE(
+        preferences.is_visible(DeviceKind::PassiveSensor, "temperature_sensor driver", false));
 }
 
 TEST_CASE_METHOD(HomePreferencesFixture,
@@ -169,11 +181,7 @@ TEST_CASE_METHOD(HomePreferencesFixture,
 TEST_CASE_METHOD(HomePreferencesFixture,
                  "Home changes can be batched and save failures are reported",
                  "[home-preferences][config]") {
-    auto storage = std::make_unique<helix::test::MockConfigStorage>();
-    auto* backend = storage.get();
-    backend->small = true; // No file backup side effects in this in-memory test.
-    config.set_storage(std::move(storage));
-    ConfigTestAccess::path(config) = "memory-home-preferences.json";
+    auto* backend = use_memory_storage();
 
     preferences.set_visible(DeviceKind::Fan, "fan", false);
     preferences.set_spool_units({true, false, false});
@@ -186,4 +194,28 @@ TEST_CASE_METHOD(HomePreferencesFixture,
 
     backend->ro = true;
     CHECK_FALSE(preferences.save());
+}
+
+TEST_CASE_METHOD(HomePreferencesFixture, "Nozzle choices follow the printer and physical head",
+                 "[home-preferences][config][nozzle]") {
+    using namespace helix::settings::nozzle;
+    CHECK(configured_mm("extruder", {"extruder", "heater_bed"}, {0.6}) == 0.6);
+    CHECK(configured_mm("extruder", {"extruder", "extruder"}, {0.6}) == 0.6);
+    CHECK(configured_mm("extruder3", {"extruder3", "extruder"}, {0.4, 0.8}) == 0.8);
+    CHECK(configured_mm("extruder", {"extruder", "extruder3"}, {0.8}) == 0.0);
+    auto* backend = use_memory_storage();
+    CHECK(selection(config, "extruder") == 0);
+    REQUIRE(save(config, "extruder", 7));
+    CHECK(config.get<int>(config.df() + "nozzle_sizes_um/extruder", 0) == 400);
+    CHECK(selection(config, "extruder1") == 0);
+    REQUIRE(config.set_active_printer("printer-b"));
+    CHECK(selection(config, "extruder") == 0);
+    REQUIRE(config.set_active_printer("printer-a"));
+    CHECK_FALSE(save(config, "extruder", 99));
+    backend->ro = true;
+    CHECK_FALSE(save(config, "extruder", 0));
+    CHECK(selection(config, "extruder") == 7);
+    backend->ro = false;
+    REQUIRE(save(config, "extruder", 0));
+    CHECK(selection(config, "extruder") == 0);
 }

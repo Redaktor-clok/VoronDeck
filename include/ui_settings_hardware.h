@@ -3,9 +3,14 @@
 
 #pragma once
 
+#include "ui_observer_guard.h"
+
 #include "lvgl/lvgl.h"
 #include "overlay_base.h"
 #include "static_panel_registry.h"
+
+#include <string>
+#include <vector>
 
 namespace helix::settings {
 
@@ -33,6 +38,21 @@ class HardwareSettingsOverlay : public OverlayBase {
 
     /// Default create() plus the live Hardware Health row binding.
     lv_obj_t* create(lv_obj_t* parent) override;
+    void on_activate() override;
+
+  protected:
+    void on_deactivating(DeactivateReason reason) override;
+
+  private:
+    void refresh_nozzles();
+    void select_nozzle(int index);
+    void save_diameter(int index);
+
+    ObserverGuard tool_observer_;
+    ObserverGuard extruder_observer_;
+    std::string printer_id_;
+    std::vector<std::string> nozzle_keys_;
+    std::string selected_key_;
 };
 
 inline HardwareSettingsOverlay& get_hardware_settings_overlay() {

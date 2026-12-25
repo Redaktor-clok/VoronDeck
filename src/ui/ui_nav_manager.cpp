@@ -579,9 +579,10 @@ void NavigationManager::overlay_animate_slide_in(lv_obj_t* panel) {
         return;
     }
 
-    // Set initial state: off-screen and transparent
+    // On small software renderers slide a single opaque surface.
+    const bool slide_only = helix::ui::light_transitions_active();
     lv_obj_set_style_translate_x(panel, offset, LV_PART_MAIN);
-    lv_obj_set_style_opa(panel, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_opa(panel, slide_only ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
 
     lv_anim_t slide_anim;
     lv_anim_init(&slide_anim);
@@ -591,6 +592,8 @@ void NavigationManager::overlay_animate_slide_in(lv_obj_t* panel) {
     lv_anim_set_path_cb(&slide_anim, lv_anim_path_ease_out);
     lv_anim_set_exec_cb(&slide_anim, overlay_translate_x);
     lv_anim_start(&slide_anim);
+    if (slide_only)
+        return;
 
     // Fade animation: opacity from transparent to opaque (runs simultaneously)
     lv_anim_t fade_anim;
@@ -642,6 +645,8 @@ void NavigationManager::overlay_animate_slide_out(lv_obj_t* panel) {
     lv_anim_set_exec_cb(&slide_anim, overlay_translate_x);
     lv_anim_set_completed_cb(&slide_anim, overlay_slide_out_complete_cb);
     lv_anim_start(&slide_anim);
+    if (helix::ui::light_transitions_active())
+        return;
 
     // Fade animation: opacity from opaque to transparent (runs simultaneously)
     lv_anim_t fade_anim;

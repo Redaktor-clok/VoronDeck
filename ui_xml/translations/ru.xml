@@ -2611,9 +2611,11 @@
   <translation tag="Nozzle Temps" ru="Темп. сопел"/>
   <translation tag="Nozzle clean complete" ru="Очистка сопла завершена"/>
   <translation tag="Nozzle clog detected" ru="Обнаружено засорение сопла"/>
+  <translation tag="Nozzle diameter" ru="Диаметр сопла"/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" ru="Сопло не нагрелось до {}°C — «{}» отменено"/>
   <translation tag="Nozzle interval" ru="Интервал сопла"/>
   <translation tag="Nozzle min cannot exceed max" ru="Минимум сопла не может превышать максимум"/>
+  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." ru="Выбор сохраняется только на экране. Настройки Klipper не меняются."/>
   <translation tag="Nozzle target set to {}°C" ru="Целевая температура сопла {}°C"/>
   <translation tag="Nozzle temp must be 100-%d°C" ru="Температура сопла должна быть 100-%d°C"/>
   <translation tag="Nozzle, bed, and chamber in one widget" ru="Сопло, стол и камера в одном виджете"/>

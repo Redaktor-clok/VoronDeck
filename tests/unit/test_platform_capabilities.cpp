@@ -24,6 +24,15 @@
 
 using namespace helix;
 
+TEST_CASE("Light transitions require efficiency cores and software rendering",
+          "[platform][transitions]") {
+    const auto caps = PlatformCapabilities::detect_from(
+        "MemTotal: 2048000 kB\n", "processor : 0\nCPU implementer : 0x41\nCPU part : 0xd05\n");
+    CHECK(prefer_light_transitions(caps.efficiency_cores_only, false));
+    CHECK_FALSE(prefer_light_transitions(caps.efficiency_cores_only, true));
+    CHECK_FALSE(prefer_light_transitions(false, false));
+}
+
 // ============================================================================
 // RAM Detection Tests (/proc/meminfo parsing)
 // ============================================================================

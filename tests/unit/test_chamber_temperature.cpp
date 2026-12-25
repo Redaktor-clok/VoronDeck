@@ -7,11 +7,13 @@
 #include "../../include/moonraker_client_mock.h"
 #include "../lvgl_test_fixture.h"
 #include "../test_helpers/discovery_of_objects.h"
+#include "../test_helpers/iheater_discovery.h"
 #include "../test_helpers/log_capture.h"
 #include "chamber_heater_assignment.h"
 #include "lvgl.h"
 #include "macro_param_cache.h"
 #include "moonraker_api.h"
+#include "moonraker_discovery_sequence.h"
 #include "printer_capabilities_state.h"
 #include "printer_discovery.h"
 #include "printer_state.h"
@@ -1027,7 +1029,8 @@ TEST_CASE("build_heater_gcode emits M141 when use_m141 is set", "[temperature][m
 // (safety validation → chamber_uses_m141 decision → build_heater_gcode →
 // execute_gcode → client.send_jsonrpc), capturing the exact script the mock
 // client received.
-TEST_CASE("MoonrakerAPI routes chamber sends through M141 when defined", "[api][chamber][m141]") {
+TEST_CASE("MoonrakerAPI routes chamber sends through M141 when defined",
+          "[api][chamber][m141][iheater]") {
     LVGLTestFixture fixture;
 
     auto& settings = helix::SettingsManager::instance();
@@ -1075,6 +1078,49 @@ TEST_CASE("MoonrakerAPI routes chamber sends through M141 when defined", "[api][
          {{"gcode", "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET={params.S|default(0)}"}}}};
     macro_cache.populate_from_configfile(config, {"M141"});
     REQUIRE(macro_cache.has_macro("m141"));
+
+    SECTION("iHeater guards its probe and both elements, and cools via its controller") {
+        auto hw = helix::test::iheater_discovery();
+        using helix::chamber::resolve_heater;
+        const char* control = "gcode_macro CHAMBER_VARS";
+        REQUIRE(resolve_heater("auto", hw) == control);
+        auto subs = helix::MoonrakerDiscoverySequence::build_subscription_objects(hw);
+        CHECK(subs.at(control) == nlohmann::json::array({"chamber_target"}));
+        CHECK(subs.contains("temperature_sensor iHeater_S"));
+        CHECK(resolve_heater("heater_generic iHeater_H", hw) == control);
+        CHECK(resolve_heater("none", hw).empty());
+        CHECK(resolve_heater("temperature_sensor iHeater_S", hw).empty());
+        state.set_hardware(hw);
+        client.clear_gcode_script_history();
+        for (auto id : {"temperature_sensor iHeater_S", "heater_generic iHeater_H",
+                        "heater_generic iHeater_H_1"})
+            api.set_temperature(id, 50, nullptr, nullptr);
+        api.set_temperature(control, 81, nullptr, nullptr);
+        api.set_temperature(control, -1, nullptr, nullptr);
+        auto limits = api.get_safety_limits();
+        limits.set_max_temp_for("heater_generic iHeater_H_1", 60);
+        api.set_safety_limits(limits);
+        api.set_temperature(control, 61, nullptr, nullptr);
+        api.set_temperature(control, 60, nullptr, nullptr);
+        api.set_temperature(control, 0, nullptr, nullptr);
+        CHECK(client.gcode_script_history() == std::vector<std::string>{"M141 S60", "M141 S0"});
+        char buffer[128];
+        REQUIRE(build_heater_off_gcode(control, buffer, sizeof(buffer)));
+        CHECK(std::string(buffer) == "M141 S0");
+        hw.parse_config_keys(nlohmann::json::object());
+        CHECK_FALSE(hw.has_chamber_heater());
+        CHECK(hw.chamber_sensor_name() == "temperature_sensor iHeater_S");
+        CHECK_FALSE(
+            helix::MoonrakerDiscoverySequence::build_subscription_objects(hw).contains(control));
+        hw.parse_objects(nlohmann::json{"temperature_sensor iHeater_S"});
+        CHECK(hw.has_chamber_sensor());
+        CHECK(resolve_heater("auto", hw).empty());
+        hw.parse_objects(nlohmann::json{"temperature_sensor iHeater_S", "heater_generic iHeater_H",
+                                        "gcode_macro CHAMBER_VARS", "gcode_macro M191"});
+        CHECK(resolve_heater("auto", hw).empty());
+        CHECK(resolve_heater("heater_generic iHeater_H", hw).empty());
+        CHECK(resolve_heater(control, hw).empty());
+    }
 
     SECTION("chamber heater routes through M141") {
         api.set_temperature("heater_generic chamber_heater", 60.0, nullptr, nullptr);

@@ -10,6 +10,7 @@
 #include "ui_temperature_utils.h"
 
 #include "app_globals.h"
+#include "chamber_iheater.h"
 #include "config.h"
 #include "filament_database.h"
 #include "i18n_plural.h"
@@ -151,6 +152,15 @@ void PreheatWidget::attach(lv_obj_t* widget_obj, lv_obj_t* parent_screen) {
             self->update_heater_state();
         },
         bed_target_lifetime_);
+    SubjectLifetime chamber_life;
+    auto* target = printer_state_.temperature_state().get_chamber_target_subject(chamber_life);
+    chamber_target_obs_ = observe<int>(
+        target, this,
+        [](PreheatWidget* self, int value) {
+            self->cached_chamber_target_ = value;
+            self->update_heater_state();
+        },
+        chamber_life);
     language_obs_ = helix::ui::observe_language_change(this, [](PreheatWidget* self) {
         self->update_button_label();
         self->update_tool_target_label();
@@ -172,6 +182,7 @@ void PreheatWidget::detach() {
     extruder_target_obs_.reset();
     bed_target_lifetime_.reset();
     bed_target_obs_.reset();
+    chamber_target_obs_.reset();
     language_obs_.reset();
 
     if (split_btn_) {
@@ -238,7 +249,10 @@ void PreheatWidget::update_button_label() {
 }
 
 void PreheatWidget::update_heater_state() {
-    bool active = (cached_extruder_target_ > 0 || cached_bed_target_ > 0);
+    const auto& chamber_name = printer_state_.temperature_state().chamber_heater_name();
+    const bool active =
+        cached_extruder_target_ > 0 || cached_bed_target_ > 0 ||
+        (cached_chamber_target_ > 0 && chamber_name == chamber::iheater::controller);
     if (active != heaters_active_) {
         heaters_active_ = active;
         update_button_label();
@@ -326,7 +340,7 @@ void PreheatWidget::handle_apply() {
         api,
         plan_material_preheat(
             MaterialSettingsManager::instance().find_override_for_material(material_name), hw),
-        [this, &material_name]() {
+        [this, material_name, air_target = mat->chamber_temp_c]() {
             // Use the same targets as the label, including material overrides.
             const PreheatTargets t = targets_for_slot(selected_material_);
             // Multiple lanes sharing one hotend still use the active nozzle.
@@ -334,6 +348,11 @@ void PreheatWidget::handle_apply() {
                 set_temperatures_multi(t.nozzle, t.bed);
             } else {
                 set_temperatures(t.nozzle, t.bed);
+            }
+            const auto& chamber_name = printer_state_.temperature_state().chamber_heater_name();
+            if (air_target > 0 && chamber_name == chamber::iheater::controller) {
+                if (auto* controller = get_temperature_controller())
+                    controller->set_target(HeaterType::Chamber, air_target, {.toast = true});
             }
             spdlog::info(
                 "[PreheatWidget] Preheat {} applied (nozzle={}°C, bed={}°C, tool_target={})",
