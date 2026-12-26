@@ -2247,6 +2247,8 @@
   <translation tag="Manual Feed" ru="Ручная подача"/>
   <translation tag="Manual Retract" ru="Ручная ретракция"/>
   <translation tag="Manual feed and retract operations" ru="Операции ручной подачи и ретракции"/>
+  <translation tag="Manual loading" ru="Ручная загрузка"/>
+  <translation tag="Manual unloading" ru="Ручная выгрузка"/>
   <translation tag="Manual: the ramp has stopped at your value" ru="Вручную: рампа остановлена на вашем значении"/>
   <translation tag="Manually clear the jam and retry the operation" ru="Устраните затор вручную и повторите операцию"/>
   <translation tag="Manually pull the filament back through the connector" ru="Вытяните филамент вручную через разъём"/>
@@ -2276,6 +2278,8 @@
   <translation tag="Max speed through corners (mm/s)" ru="Макс. скорость на поворотах (мм/с)"/>
   <translation tag="Maximum" ru="Максимум"/>
   <translation tag="Maximum acceleration (mm/s²)" ru="Максимальное ускорение (мм/с²)"/>
+  <translation tag="Maximum length: {} mm" ru="Максимальная длина: {} мм"/>
+  <translation tag="Maximum speed: {} mm/s" ru="Максимальная скорость: {} мм/с"/>
   <translation tag="Maximum toolhead speed (mm/s)" ru="Максимальная скорость печатающей головки (мм/с)"/>
   <translation tag="Measure" ru="Измерить"/>
   <translation tag="Measure (~{} min)" ru="Измерить (~{} мин)"/>
@@ -4720,6 +4724,7 @@
   <translation tag="mm" ru="мм"/>
   <translation tag="mm Z-offset" ru="мм Z-смещение"/>
   <translation tag="mm before clog" ru="мм до засора"/>
+  <translation tag="mm/s" ru="мм/с"/>
   <translation tag="needs" ru="требуется"/>
   <translation tag="needs approval" ru="требует подтверждения"/>
   <translation tag="never sleeps" ru="никогда не спит"/>

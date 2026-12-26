@@ -2202,6 +2202,8 @@
   <translation tag="Manual Feed" en="Manual Feed"/>
   <translation tag="Manual Retract" en="Manual Retract"/>
   <translation tag="Manual feed and retract operations" en="Manual feed and retract operations"/>
+  <translation tag="Manual loading" en="Manual loading"/>
+  <translation tag="Manual unloading" en="Manual unloading"/>
   <translation tag="Manual: the ramp has stopped at your value" en="Manual: the ramp has stopped at your value"/>
   <translation tag="Manually clear the jam and retry the operation" en="Manually clear the jam and retry the operation"/>
   <translation tag="Manually pull the filament back through the connector" en="Manually pull the filament back through the connector"/>
@@ -2231,6 +2233,8 @@
   <translation tag="Max speed through corners (mm/s)" en="Max speed through corners (mm/s)"/>
   <translation tag="Maximum" en="Maximum"/>
   <translation tag="Maximum acceleration (mm/s²)" en="Maximum acceleration (mm/s²)"/>
+  <translation tag="Maximum length: {} mm" en="Maximum length: {} mm"/>
+  <translation tag="Maximum speed: {} mm/s" en="Maximum speed: {} mm/s"/>
   <translation tag="Maximum toolhead speed (mm/s)" en="Maximum toolhead speed (mm/s)"/>
   <translation tag="Measure" en="Measure"/>
   <translation tag="Measure (~{} min)" en="Measure (~{} min)"/>
@@ -4657,6 +4661,7 @@
   <translation tag="mm" en="mm"/>
   <translation tag="mm Z-offset" en="mm Z-offset"/>
   <translation tag="mm before clog" en="mm before clog"/>
+  <translation tag="mm/s" en="mm/s"/>
   <translation tag="needs" en="needs"/>
   <translation tag="needs approval" en="needs approval"/>
   <translation tag="never sleeps" en="never sleeps"/>

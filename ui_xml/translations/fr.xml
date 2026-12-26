@@ -2202,6 +2202,8 @@
   <translation tag="Manual Feed" fr="Alimentation manuelle"/>
   <translation tag="Manual Retract" fr="Rétraction manuelle"/>
   <translation tag="Manual feed and retract operations" fr="Opérations manuelles d&apos;extrusion et de rétraction"/>
+  <translation tag="Manual loading" fr="Chargement manuel"/>
+  <translation tag="Manual unloading" fr="Déchargement manuel"/>
   <translation tag="Manual: the ramp has stopped at your value" fr="Manuel : la rampe s&apos;est arrêtée sur votre valeur"/>
   <translation tag="Manually clear the jam and retry the operation" fr="Dégagez le bourrage manuellement et réessayez l&apos;opération"/>
   <translation tag="Manually pull the filament back through the connector" fr="Retirez le filament à la main à travers le connecteur"/>
@@ -2231,6 +2233,8 @@
   <translation tag="Max speed through corners (mm/s)" fr="Vitesse max dans les virages (mm/s)"/>
   <translation tag="Maximum" fr="Maximum"/>
   <translation tag="Maximum acceleration (mm/s²)" fr="Accélération maximale (mm/s²)"/>
+  <translation tag="Maximum length: {} mm" fr="Longueur maximale : {} mm"/>
+  <translation tag="Maximum speed: {} mm/s" fr="Vitesse maximale : {} mm/s"/>
   <translation tag="Maximum toolhead speed (mm/s)" fr="Vitesse maximale de la tête d&apos;outil (mm/s)"/>
   <translation tag="Measure" fr="Mesurer"/>
   <translation tag="Measure (~{} min)" fr="Mesurer (~{} min)"/>
@@ -4657,6 +4661,7 @@
   <translation tag="mm" fr="mm"/>
   <translation tag="mm Z-offset" fr="mm Z-Offset"/>
   <translation tag="mm before clog" fr="mm avant bouchon"/>
+  <translation tag="mm/s" fr="mm/s"/>
   <translation tag="needs" fr="nécessite"/>
   <translation tag="needs approval" fr="approbation requise"/>
   <translation tag="never sleeps" fr="ne dort jamais"/>

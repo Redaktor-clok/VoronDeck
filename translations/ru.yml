@@ -2454,6 +2454,8 @@ translations:
   Manual Feed: 'Ручная подача'
   Manual Retract: 'Ручная ретракция'
   Manual feed and retract operations: Операции ручной подачи и ретракции
+  "Manual loading": "Ручная загрузка"
+  "Manual unloading": "Ручная выгрузка"
   'Manual: the ramp has stopped at your value': 'Вручную: рампа остановлена на вашем значении'
   Manually clear the jam and retry the operation: Устраните затор вручную и повторите операцию
   Manually pull the filament back through the connector: Вытяните филамент вручную через разъём
@@ -2484,6 +2486,8 @@ translations:
   Max speed through corners (mm/s): Макс. скорость на поворотах (мм/с)
   Maximum: Максимум
   Maximum acceleration (mm/s²): Максимальное ускорение (мм/с²)
+  "Maximum length: {} mm": "Максимальная длина: {} мм"
+  "Maximum speed: {} mm/s": "Максимальная скорость: {} мм/с"
   Maximum toolhead speed (mm/s): Максимальная скорость печатающей головки (мм/с)
   Measure: 'Измерить'
   Measure (~{} min): "Измерить (~{} мин)"
@@ -4977,6 +4981,7 @@ translations:
   mm: мм
   mm Z-offset: мм Z-смещение
   mm before clog: мм до засора
+  "mm/s": "мм/с"
   needs: требуется
   needs approval: требует подтверждения
   never sleeps: никогда не спит

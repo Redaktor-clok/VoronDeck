@@ -573,6 +573,7 @@ src/ui/ui_led_chip_factory.cpp
 src/ui/ui_led_control_overlay.cpp
 src/ui/ui_lock_screen.cpp
 src/ui/ui_maintenance_overlay.cpp
+src/ui/ui_manual_filament.cpp
 src/ui/ui_manual_pull_prompt.cpp
 src/ui/ui_markdown.cpp
 src/ui/ui_modal.cpp

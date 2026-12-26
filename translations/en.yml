@@ -2308,6 +2308,8 @@ translations:
   Manual Feed: Manual Feed
   Manual Retract: Manual Retract
   Manual feed and retract operations: Manual feed and retract operations
+  "Manual loading": "Manual loading"
+  "Manual unloading": "Manual unloading"
   'Manual: the ramp has stopped at your value': 'Manual: the ramp has stopped at your value'
   Manually clear the jam and retry the operation: Manually clear the jam and retry the operation
   Manually pull the filament back through the connector: Manually pull the filament back through the connector
@@ -2337,6 +2339,8 @@ translations:
   Max speed through corners (mm/s): Max speed through corners (mm/s)
   Maximum: Maximum
   Maximum acceleration (mm/s²): Maximum acceleration (mm/s²)
+  "Maximum length: {} mm": "Maximum length: {} mm"
+  "Maximum speed: {} mm/s": "Maximum speed: {} mm/s"
   Maximum toolhead speed (mm/s): Maximum toolhead speed (mm/s)
   Measure: Measure
   Measure (~{} min): Measure (~{} min)
@@ -4793,6 +4797,7 @@ translations:
   mm: mm
   mm Z-offset: mm Z-offset
   mm before clog: mm before clog
+  "mm/s": "mm/s"
   needs: needs
   needs approval: needs approval
   never sleeps: never sleeps

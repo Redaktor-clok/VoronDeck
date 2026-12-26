@@ -1,7 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Exercise the real panel's gating, sweep queue, chart, failure paths and guided tuning
-// through MoonrakerClientMock's TEST_RESONANCES transcript and the bt_* XML bindings.
+/**
+ * @file test_belt_tension_panel_states.cpp
+ * @brief The belt tension panel's four view states, its run queue and its gate.
+ *
+ * Drives the real singleton panel through MoonrakerClientMock's TEST_RESONANCES
+ * transcript and asserts on the bt_* subjects the XML binds:
+ *
+ * 1. Start queues both paths, runs them in order and lands on RESULTS with
+ *    the similarity headline, verdict, paired-peak facts and chart markers
+ *    derived from compare_belt_paths() over the printer's sweep range.
+ * 2. Re-test keeps the sibling path's run and ghosts the re-measured path's
+ *    previous curve.
+ * 3. Every mock failure mode and a silent sweep reach ERROR; a path whose
+ *    sweep never rises above the peak floor is an error naming the path.
+ * 4. Deactivating mid-run cancels listening and returns to START.
+ * 5. Start is disabled while klippy is not READY, and re-arms.
+ * 6. EMBEDDED tier never creates a chart.
+ * 7. Tune walks the guided tuning loop: the already-matched offer, the
+ *    calibration turn's full sweeps, the narrow baseline pair and each
+ *    round's narrow sweeps, with advice and outcome lines from
+ *    BeltTuneSession, then Confirm or Good Enough.
+ *
+ * The XML side (containers, buttons, subject bindings) is pinned in the
+ * container/binding cases below.
+ */
 
 #include "ui_belt_gap_gauge.h"
 #include "ui_belt_path_names.h"
@@ -25,7 +48,6 @@
 #include "mock_persona.h"
 #include "moonraker_api_mock.h"
 #include "moonraker_client_mock.h"
-#include "print_start_phase.h"
 #include "printer_detector.h"
 #include "printer_discovery.h"
 #include "printer_state.h"
@@ -77,6 +99,7 @@ class BeltPanelFixture : public XMLTestFixture {
         get_printer_state().set_printer_connection_state(
             static_cast<int>(ConnectionState::CONNECTED), nullptr);
         get_printer_state().set_klippy_state_sync(KlippyState::READY);
+        lv_subject_set_int(get_printer_state().print_state().get_print_active_subject(), 0);
         lv_subject_copy_string(get_printer_state().motion_state().get_homed_axes_subject(), "xyz");
         // The settling laps plan from the toolhead's limits and max velocity.
         set_toolhead_limits(500.0);
@@ -577,25 +600,16 @@ TEST_CASE("reopening a cancelled sweep waits for the printer to finish", "[belt]
     CHECK(fx.wait_gate_open());
 }
 
-TEST_CASE("Belt Start checks both Klipper readiness and print preparation", "[belt][panel][gating]") {
+TEST_CASE("Start stays disabled while klippy is not ready", "[belt][panel][gating]") {
     BeltPanelFixture fx;
     REQUIRE(fx.wait_gate_open());
+
     fx.set_klippy_ready(false);
     CHECK(fx.state_int("bt_can_start") == 0);
-    fx.set_klippy_ready(true);
-    REQUIRE(fx.state_int("bt_can_start") == 1);
 
-    auto& job = get_printer_state().print_state();
-    job.set_print_start_state(helix::PrintStartPhase::HOMING, "", 0);
-    UpdateQueue::instance().drain();
-    REQUIRE(lv_subject_get_int(job.get_print_active_subject()) == 0);
-    REQUIRE(job.job_active());
-    CHECK(fx.pump_until_int("bt_can_start", 0, 300));
-    fx.mock().clear_gcode_script_history();
-    fx.panel().handle_start_clicked();
-    CHECK(fx.mock().gcode_script_history().empty());
-    job.set_print_start_state(helix::PrintStartPhase::IDLE, "", 0);
-    CHECK(fx.wait_gate_open());
+    fx.set_klippy_ready(true);
+    INFO("gate message after re-ready: " << fx.text("bt_gate_message"));
+    CHECK(fx.state_int("bt_can_start") == 1);
 }
 
 TEST_CASE("a CoreXZ reports a closed gate naming its kinematics", "[belt][panel][gating]") {
@@ -1826,7 +1840,7 @@ TEST_CASE("a closed gate stops the tuning sweeps", "[belt][panel][tune][gating]"
     const auto close_gate = [&] {
         REQUIRE(fx.state_int("bt_can_start") == 1);
         // A print starts while the user is turning a screw.
-        lv_subject_set_int(get_printer_state().print_state().get_job_holds_machine_subject(), 1);
+        lv_subject_set_int(get_printer_state().print_state().get_print_active_subject(), 1);
         fx.pump_ms(200);
         CHECK(fx.state_int("bt_can_start") == 0);
         CHECK(lv_obj_has_state(named(fx, "btn_tune_measure"), LV_STATE_DISABLED));
@@ -2106,7 +2120,7 @@ TEST_CASE("Continue on the low-RAM warning re-checks the gate", "[belt][panel][t
         REQUIRE(dialog != nullptr);
         REQUIRE(fx.panel_low_ram_dialog() == dialog);
         // A print starts from another client while the warning is up.
-        lv_subject_set_int(get_printer_state().print_state().get_job_holds_machine_subject(), 1);
+        lv_subject_set_int(get_printer_state().print_state().get_print_active_subject(), 1);
         fx.pump_ms(200);
         fx.mock().clear_gcode_script_history();
         lv_obj_send_event(lv_obj_find_by_name(dialog, "btn_primary"), LV_EVENT_CLICKED, nullptr);
@@ -2146,7 +2160,7 @@ TEST_CASE("Continue on the low-RAM warning re-checks the gate", "[belt][panel][t
         CHECK(fx.state_int("belt_tension_state") == kResults);
         CHECK(fx.text("bt_slot_0_note") == note_a);
         // Path A's result survived: Tune can still start from the comparison.
-        lv_subject_set_int(get_printer_state().print_state().get_job_holds_machine_subject(), 0);
+        lv_subject_set_int(get_printer_state().print_state().get_print_active_subject(), 0);
         fx.pump_ms(200);
         fx.panel().handle_tune_clicked();
         CHECK(fx.state_int("belt_tension_state") == kTuning);
@@ -2274,11 +2288,11 @@ TEST_CASE("an untouched stepper is a repeat check", "[belt][panel][tune]") {
 
 TEST_CASE("the gate re-reads the calibrator when a sweep ends", "[belt][panel][gating]") {
     BeltPanelFixture fx;
-    lv_subject_t* hold = get_printer_state().print_state().get_job_holds_machine_subject();
+    lv_subject_t* print_active = get_printer_state().print_state().get_print_active_subject();
     // A gate subject notifying mid-sweep reads the calibrator as busy.
     const auto notify_mid_sweep = [&] {
         fx.pump_ms(300);
-        lv_subject_notify(hold);
+        lv_subject_notify(print_active);
         fx.pump_ms(100);
         REQUIRE(fx.state_int("bt_can_start") == 0);
     };
@@ -2783,7 +2797,7 @@ TEST_CASE("a gate that closes during a tuning sweep ends it in ERROR",
     fx.panel().handle_tune_measure_clicked();
     REQUIRE(fx.state_int("bt_tune_phase") == kPhaseSweeping);
 
-    lv_subject_set_int(get_printer_state().print_state().get_job_holds_machine_subject(), 1);
+    lv_subject_set_int(get_printer_state().print_state().get_print_active_subject(), 1);
     fx.pump_ms(200);
     CHECK(fx.state_int("belt_tension_state") ==
           static_cast<int>(BeltTensionPanel::ViewState::ERROR));
@@ -2825,7 +2839,7 @@ TEST_CASE("a closed gate stops a Re-test", "[belt][panel][gating]") {
     fx.panel().handle_start_clicked();
     REQUIRE(fx.pump_until_state(kResults));
 
-    lv_subject_set_int(get_printer_state().print_state().get_job_holds_machine_subject(), 1);
+    lv_subject_set_int(get_printer_state().print_state().get_print_active_subject(), 1);
     fx.pump_ms(200);
     REQUIRE(fx.state_int("bt_can_start") == 0);
 

@@ -2212,6 +2212,8 @@ translations:
   Manual Feed: '手動送り'
   Manual Retract: '手動引き戻し'
   Manual feed and retract operations: 手動送り・引き戻し操作
+  "Manual loading": "手動装填"
+  "Manual unloading": "手動排出"
   'Manual: the ramp has stopped at your value': '手動: ランプはあなたの値で停止しました'
   Manually clear the jam and retry the operation: 詰まりを手動で取り除いてから、もう一度お試しください
   Manually pull the filament back through the connector: コネクターからフィラメントを手で引き戻してください
@@ -2241,6 +2243,8 @@ translations:
   Max speed through corners (mm/s): コーナー通過時の最大速度 (mm/s)
   Maximum: 最大
   Maximum acceleration (mm/s²): 最大加速度 (mm/s²)
+  "Maximum length: {} mm": "最大長さ：{} mm"
+  "Maximum speed: {} mm/s": "最大速度：{} mm/s"
   Maximum toolhead speed (mm/s): ツールヘッドの最大速度 (mm/s)
   Measure: '測定'
   Measure (~{} min): "測定 (約{}分)"
@@ -4602,6 +4606,7 @@ translations:
   mm: mm
   mm Z-offset: mm Z-Offset
   mm before clog: 詰まりまでの距離 (mm)
+  "mm/s": "mm/s"
   needs: 必要
   needs approval: 承認が必要
   never sleeps: スリープしない

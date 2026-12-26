@@ -468,6 +468,8 @@ void register_object_handlers(std::unordered_map<std::string, MethodHandler>& re
                     {"min_temp", self->get_extruder_min_temp()},
                     {"max_temp", self->get_extruder_max_temp()},
                     {"min_extrude_temp", self->get_extruder_min_extrude_temp()},
+                    {"max_extrude_only_distance", 50.0},
+                    {"max_extrude_only_velocity", 25.0},
                     {"nozzle_diameter", self->mock_nozzle_mm()}};
                 if (is_mock_kalico()) {
                     extruder_settings["control"] = "mpc";
@@ -583,9 +585,18 @@ void register_object_handlers(std::unordered_map<std::string, MethodHandler>& re
                 status_obj["bed_mesh"] = self->bed_mesh_status();
             }
 
+            // Manual filament feed checks these values again after preheating.
+            if (objects.contains("extruder")) {
+                status_obj["extruder"]["can_extrude"] =
+                    self->medusa_nozzle_temp(0) >= self->get_extruder_min_extrude_temp();
+            }
+            if (objects.contains("gcode_move")) {
+                status_obj["gcode_move"] = {{"speed_factor", 1.0}, {"extrude_factor", 1.0}};
+            }
             // toolhead (for get_machine_limits)
             if (objects.contains("toolhead")) {
                 status_obj["toolhead"] = {
+                    {"extruder", "extruder"},
                     {"max_velocity", 500.0},
                     {"max_accel", 10000.0},
                     {"max_accel_to_decel", 5000.0},

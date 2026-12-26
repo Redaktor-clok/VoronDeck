@@ -2206,6 +2206,8 @@ translations:
   Manual Feed: '手动送料'
   Manual Retract: '手动回抽'
   Manual feed and retract operations: 手动送料与回抽操作
+  "Manual loading": "手动加载"
+  "Manual unloading": "手动卸载"
   'Manual: the ramp has stopped at your value': '手动: 自动步进已停在你的数值'
   Manually clear the jam and retry the operation: 请手动清除堵塞后重试操作
   Manually pull the filament back through the connector: 请手动将耗材从接头处抽回
@@ -2235,6 +2237,8 @@ translations:
   Max speed through corners (mm/s): 转角最大速度 (mm/s)
   Maximum: 最大值
   Maximum acceleration (mm/s²): 最大加速度 (mm/s²)
+  "Maximum length: {} mm": "最大长度：{} mm"
+  "Maximum speed: {} mm/s": "最大速度：{} mm/s"
   Maximum toolhead speed (mm/s): 打印头最大速度 (mm/s)
   Measure: '测量'
   Measure (~{} min): "测量 (约 {} 分钟)"
@@ -4592,6 +4596,7 @@ translations:
   mm: mm
   mm Z-offset: mm Z 偏移
   mm before clog: 毫米后堵料
+  "mm/s": "mm/s"
   needs: 需要
   needs approval: 需要批准
   never sleeps: 从不休眠

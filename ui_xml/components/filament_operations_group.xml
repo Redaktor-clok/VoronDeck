@@ -40,7 +40,8 @@
         <text_small width="0" height="100%" flex_grow="1" bind_text="filament_safety_warning_text" long_mode="dots"/>
       </lv_obj>
     </lv_obj>
-    <!-- Load/Unload/Purge Row (macro-based, no length selector) -->
+    <!-- Load/Unload open the manual feed editor on a plain extruder.
+         The short extrude/retract presets below remain independent. -->
     <lv_obj width="100%"
             height="$row_height" flex_grow="$row_grow" style_min_height="$row_min_height" style_pad_all="0"
             scrollable="false" flex_flow="row" style_flex_main_place="space_between" style_flex_cross_place="center"

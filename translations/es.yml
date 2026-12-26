@@ -2334,6 +2334,8 @@ translations:
   Manual Feed: 'Alimentación manual'
   Manual Retract: 'Retracción manual'
   Manual feed and retract operations: Operaciones manuales de avance y retracción
+  "Manual loading": "Carga manual"
+  "Manual unloading": "Descarga manual"
   'Manual: the ramp has stopped at your value': 'Manual: la rampa se detuvo en tu valor'
   Manually clear the jam and retry the operation: Despeje el atasco manualmente y reintente la operación
   Manually pull the filament back through the connector: Tire del filamento a mano para sacarlo por el conector
@@ -2365,6 +2367,8 @@ translations:
   Max speed through corners (mm/s): Velocidad máxima en esquinas (mm/s)
   Maximum: Máximo
   Maximum acceleration (mm/s²): Aceleración máxima (mm/s²)
+  "Maximum length: {} mm": "Longitud máxima: {} mm"
+  "Maximum speed: {} mm/s": "Velocidad máxima: {} mm/s"
   Maximum toolhead speed (mm/s): Velocidad máxima del cabezal (mm/s)
   Measure: 'Medir'
   Measure (~{} min): "Medir (~{} min)"
@@ -4856,6 +4860,7 @@ translations:
   mm: mm
   mm Z-offset: mm Z-Offset
   mm before clog: mm antes de obstrucción
+  "mm/s": "mm/s"
   needs: necesita
   needs approval: requiere aprobación
   never sleeps: nunca duerme

@@ -143,9 +143,10 @@ FilamentPanel::FilamentPanel(PrinterState& printer_state, IMoonrakerAPI* api)
              spdlog::info("[FilamentPanel] Opening AMS panel overlay");
              navigate_to_ams_panel();
          }},
-        {"on_filament_load", [](lv_event_t*) { get_global_filament_panel().handle_load_button(); }},
+        {"on_filament_load",
+         [](lv_event_t*) { get_global_filament_panel().choose_filament_feed(false); }},
         {"on_filament_unload",
-         [](lv_event_t*) { get_global_filament_panel().handle_unload_button(); }},
+         [](lv_event_t*) { get_global_filament_panel().choose_filament_feed(true); }},
         {"on_filament_extrude",
          [](lv_event_t*) { get_global_filament_panel().handle_extrude_button(); }},
         {"on_filament_purge",
@@ -1677,6 +1678,7 @@ void FilamentPanel::op_failed(FilamentOp op) {
 
 // All paths share timeout cleanup, even when their deadlines differ.
 void FilamentPanel::begin_operation_guard(uint32_t timeout_ms) {
+    ++operation_generation_;
     // Capturing `this` is safe: operation_guard_ is a member and ~OperationTimeoutGuard
     // cancels the timer, so the callback cannot outlive the panel.
     operation_guard_.begin(timeout_ms, [this] { handle_operation_timeout(); });
@@ -2291,15 +2293,9 @@ void FilamentPanel::update_filament_op_buttons() {
     // The "heat first" warning follows the selected slot's material too.
     update_safety_state();
 
-    // Recompute Load/Unload/Purge gating from the SELECTED tool's LIVE load
-    // state (Task 5). Without an AMS backend (single-extruder / external-spool
-    // mode) we have no per-slot load signal, so leave both enabled — the only
-    // disablers there are the safety-warning / operation-in-progress XML binds.
-    //
-    // The no-backend path below keeps its "leave both enabled" behavior even
-    // mid-print: those printers drive load/unload through plain macros rather
-    // than the AMS precondition guard, so a manual mid-pause feed is legitimate
-    // there and nothing would refuse it.
+    // On a single extruder there is no slot signal. Keep the two buttons
+    // available for a pause. The manual and macro paths recheck the job
+    // before dispatch, alongside the XML heat and busy conditions.
     AmsBackend* backend = AmsState::instance().get_backend();
     if (!backend) {
         lv_subject_set_int(&load_disabled_subject_, 0);

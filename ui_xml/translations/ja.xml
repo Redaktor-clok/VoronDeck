@@ -2202,6 +2202,8 @@
   <translation tag="Manual Feed" ja="手動送り"/>
   <translation tag="Manual Retract" ja="手動引き戻し"/>
   <translation tag="Manual feed and retract operations" ja="手動送り・引き戻し操作"/>
+  <translation tag="Manual loading" ja="手動装填"/>
+  <translation tag="Manual unloading" ja="手動排出"/>
   <translation tag="Manual: the ramp has stopped at your value" ja="手動: ランプはあなたの値で停止しました"/>
   <translation tag="Manually clear the jam and retry the operation" ja="詰まりを手動で取り除いてから、もう一度お試しください"/>
   <translation tag="Manually pull the filament back through the connector" ja="コネクターからフィラメントを手で引き戻してください"/>
@@ -2231,6 +2233,8 @@
   <translation tag="Max speed through corners (mm/s)" ja="コーナー通過時の最大速度 (mm/s)"/>
   <translation tag="Maximum" ja="最大"/>
   <translation tag="Maximum acceleration (mm/s²)" ja="最大加速度 (mm/s²)"/>
+  <translation tag="Maximum length: {} mm" ja="最大長さ：{} mm"/>
+  <translation tag="Maximum speed: {} mm/s" ja="最大速度：{} mm/s"/>
   <translation tag="Maximum toolhead speed (mm/s)" ja="ツールヘッドの最大速度 (mm/s)"/>
   <translation tag="Measure" ja="測定"/>
   <translation tag="Measure (~{} min)" ja="測定 (約{}分)"/>
@@ -4657,6 +4661,7 @@
   <translation tag="mm" ja="mm"/>
   <translation tag="mm Z-offset" ja="mm Z-Offset"/>
   <translation tag="mm before clog" ja="詰まりまでの距離 (mm)"/>
+  <translation tag="mm/s" ja="mm/s"/>
   <translation tag="needs" ja="必要"/>
   <translation tag="needs approval" ja="承認が必要"/>
   <translation tag="never sleeps" ja="スリープしない"/>

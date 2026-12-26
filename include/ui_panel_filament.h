@@ -468,6 +468,7 @@ class FilamentPanel : public PanelBase {
     void enter_op_done_state(FilamentOp op);     ///< main-thread: → done + arm revert timer
     void schedule_op_timer(uint32_t delay_ms, lv_timer_cb_t cb); ///< (re)arm shared op timer
     void cancel_op_revert_timer();
+    uint64_t operation_generation_ = 0;
     void begin_operation_guard(uint32_t timeout_ms = kOperationTimeoutMs);
     void handle_backend_not_started();
     void handle_operation_timeout(); ///< main-thread: toast + tear down the stalled op
@@ -713,6 +714,9 @@ class FilamentPanel : public PanelBase {
     /// Show the printer's own nozzle target in place of a request it did not take.
     void show_printer_nozzle_target();
     void handle_custom_bed_confirmed(float value);
+    void choose_filament_feed(bool unload);
+    bool manual_feed_available() const;
+    void start_manual_feed(bool unload, int distance_mm, int speed_tenths);
     void handle_load_button();
     /// @param chosen_lane the lane the user named as the one in the toolhead,
     ///        when the backend could not (see helix::ui::choose_unload_lane)
