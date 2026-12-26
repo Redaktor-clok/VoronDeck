@@ -287,8 +287,7 @@ void HardwareSettingsOverlay::save_diameter(int index) {
     ui::ConfirmOptions opts;
     opts.owner_token = lifetime_.token();
     ui::modal_confirm(
-        lv_tr("Change nozzle diameter?"), message.c_str(), ModalSeverity::Warning,
-        lv_tr("Save & Restart"),
+        lv_tr("Change nozzle diameter?"), message.c_str(), ModalSeverity::Warning, lv_tr("Apply"),
         [this, section, from, to, printer] {
             if (!saving_ && is_visible() &&
                 printer == Config::get_instance()->get_active_printer_id() &&

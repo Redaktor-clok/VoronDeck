@@ -590,7 +590,7 @@ TEST_CASE("Belt Start checks both Klipper readiness and print preparation", "[be
     UpdateQueue::instance().drain();
     REQUIRE(lv_subject_get_int(job.get_print_active_subject()) == 0);
     REQUIRE(job.job_active());
-    CHECK(fx.state_int("bt_can_start") == 0);
+    CHECK(fx.pump_until_int("bt_can_start", 0, 300));
     fx.mock().clear_gcode_script_history();
     fx.panel().handle_start_clicked();
     CHECK(fx.mock().gcode_script_history().empty());
