@@ -321,6 +321,9 @@ constexpr GuardedFile kGuardedFiles[] = {
     {"ui_xml/stepper_resonance_cal_modal.xml", 1},
     {"ui_xml/components/ams_sidebar.xml", 3},
     {"ui_xml/components/chamber_dryer_row.xml", 1},
+    // Both actions use can_feed() and print_blocks_filament_op() in C++.
+    // The generic XML guard would also block filament changes while paused.
+    {"ui_xml/components/manual_filament_modal.xml", 0},
     // Heater target edits remain available during a print. Their optional PID
     // entry delegates to the native quick-PID readiness/busy/limit guards;
     // disabling the whole keypad would also block permitted target changes.
