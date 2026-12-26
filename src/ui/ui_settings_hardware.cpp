@@ -247,7 +247,9 @@ void HardwareSettingsOverlay::read_diameter(double expected) {
             }
             current_mm_ = mm;
             if (expected > 0 || !mm) {
-                finish_edit(nozzle::same(mm, expected));
+                auto* status = get_printer_state().network_state().get_klippy_state_subject();
+                finish_edit(nozzle::same(mm, expected) &&
+                            lv_subject_get_int(status) == static_cast<int>(KlippyState::READY));
             } else if (is_visible()) {
                 refresh_nozzles();
             }
