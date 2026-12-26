@@ -217,9 +217,11 @@ void FilamentPanel::start_manual_feed(bool unload, int distance_mm, int speed_te
         return;
     }
     const auto printer = Config::get_instance()->get_active_printer_id();
-    auto current = [this, printer, api = api_]() {
-        return api_ == api && printer == Config::get_instance()->get_active_printer_id() &&
-               manual_feed_available() && can_feed(printer_state_, api_) &&
+    auto same_printer = [this, printer, api = api_]() {
+        return api_ == api && printer == Config::get_instance()->get_active_printer_id();
+    };
+    auto current = [this, same_printer]() {
+        return same_printer() && manual_feed_available() && can_feed(printer_state_, api_) &&
                printer_state_.temperature_state().active_extruder_name() == "extruder";
     };
     if (!current()) {
@@ -234,7 +236,7 @@ void FilamentPanel::start_manual_feed(bool unload, int distance_mm, int speed_te
     request.owner = this;
     request.log_tag = "[ManualFeed]";
     request.fallback_material = preset_preheat_material();
-    request.run = [this, current, feed](ui::FilamentOpTicket ticket) {
+    request.run = [this, current, same_printer, feed](ui::FilamentOpTicket ticket) {
         if (!current() || operation_guard_.is_active()) {
             if (auto* heater = ui::get_filament_op_heater())
                 heater->op_failed(ticket);
@@ -256,7 +258,8 @@ void FilamentPanel::start_manual_feed(bool unload, int distance_mm, int speed_te
             heat_op_failed();
             op_failed(op);
         };
-        auto send = [this, current, pending, feed, op, fail](const nlohmann::json& reply) {
+        auto send = [this, current, same_printer, pending, feed, op,
+                     fail](const nlohmann::json& reply) {
             if (!pending())
                 return;
             if (!current()) {
@@ -313,13 +316,15 @@ void FilamentPanel::start_manual_feed(bool unload, int distance_mm, int speed_te
                 script,
                 object_lifetime_.bg_cb(
                     "manual_feed_done",
-                    [this, pending, op, feed, current]() {
+                    [this, pending, op, feed, same_printer]() {
                         if (!pending())
                             return;
                         operation_guard_.end();
                         heat_op_succeeded();
                         op_succeeded(op);
-                        if (!current())
+                        // Our own move can still hold idle_timeout in Printing after M400.
+                        // Persist success only for the printer that accepted the move.
+                        if (!same_printer())
                             return;
                         auto* cfg = Config::get_instance();
                         const auto prefix = preference_prefix(feed.unload);
