@@ -248,7 +248,7 @@ void HardwareSettingsOverlay::read_diameter(double expected) {
             current_mm_ = mm;
             if (expected > 0 || !mm) {
                 auto* status = get_printer_state().network_state().get_klippy_state_subject();
-                finish_edit(nozzle::same(mm, expected) &&
+                finish_edit(nozzle::same_diameter_mm(mm, expected) &&
                             lv_subject_get_int(status) == static_cast<int>(KlippyState::READY));
             } else if (is_visible()) {
                 refresh_nozzles();
@@ -273,8 +273,8 @@ void HardwareSettingsOverlay::save_diameter(int index) {
     const auto section = selected_key_;
     const auto printer = printer_id_;
     refresh_nozzles(); // Keep showing the live value on cancel or failure.
-    if (!to || !from || saving_ || nozzle::same(from, to) || !is_extruder_name(section) ||
-        printer != printer_id_ || section != selected_key_) {
+    if (!to || !from || saving_ || nozzle::same_diameter_mm(from, to) ||
+        !is_extruder_name(section) || printer != printer_id_ || section != selected_key_) {
         return;
     }
     if (!can_edit_nozzle()) {
@@ -291,7 +291,8 @@ void HardwareSettingsOverlay::save_diameter(int index) {
         [this, section, from, to, printer] {
             if (!saving_ && is_visible() &&
                 printer == Config::get_instance()->get_active_printer_id() &&
-                section == selected_key_ && nozzle::same(current_mm_, from) && can_edit_nozzle()) {
+                section == selected_key_ && nozzle::same_diameter_mm(current_mm_, from) &&
+                can_edit_nozzle()) {
                 write_diameter(section, from, to);
             } else {
                 ToastManager::instance().show(ToastSeverity::ERROR,

@@ -20,7 +20,7 @@ inline double requested_mm(int index) {
                                                                      : 0.0;
 }
 
-inline bool same(double a, double b) {
+inline bool same_diameter_mm(double a, double b) {
     return a > 0 && b > 0 && std::abs(a - b) < 0.000001;
 }
 
@@ -36,7 +36,7 @@ inline bool matches(const system::ConfigSection& section, const std::string& ext
         }
         const auto value = text_io::parse_double(
             text_io::trim(std::string_view(key.value).substr(0, key.value.find_first_of("#;"))));
-        if (found || key.is_multiline || !value || !same(*value, mm)) {
+        if (found || key.is_multiline || !value || !same_diameter_mm(*value, mm)) {
             return false;
         }
         found = true;
