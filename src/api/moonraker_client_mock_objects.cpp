@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "env_knobs.h"
+#include "klipper_config_editor.h"
 #include "moonraker_client_mock_internal.h"
 #include "text_io.h"
 
@@ -53,6 +54,17 @@ std::vector<std::string> mock_padded_macro_names() {
 }
 
 } // namespace helix::sim
+
+// File uploads only change the saved value. Klipper reads it on restart.
+void MoonrakerClientMock::stage_mock_nozzle(const std::string& content) {
+    const auto cfg = helix::system::KlipperConfigEditor::parse_structure(content);
+    if (auto key = cfg.find_key("extruder", "nozzle_diameter")) {
+        if (auto mm = helix::text_io::parse_double(key->value); mm && *mm > 0 && *mm <= 2.0) {
+            saved_nozzle_mm_.store(*mm);
+            spdlog::info("[MoonrakerClientMock] Saved extruder nozzle_diameter={}", *mm);
+        }
+    }
+}
 
 namespace mock_internal {
 
@@ -456,7 +468,7 @@ void register_object_handlers(std::unordered_map<std::string, MethodHandler>& re
                     {"min_temp", self->get_extruder_min_temp()},
                     {"max_temp", self->get_extruder_max_temp()},
                     {"min_extrude_temp", self->get_extruder_min_extrude_temp()},
-                    {"nozzle_diameter", 0.4}};
+                    {"nozzle_diameter", self->mock_nozzle_mm()}};
                 if (is_mock_kalico()) {
                     extruder_settings["control"] = "mpc";
                     extruder_settings["heater_power"] = 50.0;
@@ -1114,6 +1126,8 @@ void register_object_handlers(std::unordered_map<std::string, MethodHandler>& re
                 // Build extruder settings based on HELIX_MOCK_KALICO env var
                 json extruder_settings2 = {
                     {"min_temp", 0.0}, {"max_temp", 300.0}, {"min_extrude_temp", 170.0}};
+                if (helix::env_flag("HELIX_MOCK_NOZZLE_EDIT"))
+                    extruder_settings2["nozzle_diameter"] = self->mock_nozzle_mm();
                 if (is_mock_kalico()) {
                     extruder_settings2["control"] = "mpc";
                     extruder_settings2["heater_power"] = 50.0;

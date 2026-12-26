@@ -6262,8 +6262,8 @@ void MoonrakerClientMock::advance_print_start_simulation() {
 // ============================================================================
 
 void MoonrakerClientMock::trigger_restart(bool is_firmware) {
-    // Set klippy_state to "startup"
     klippy_state_.store(KlippyState::STARTUP);
+    nozzle_mm_.store(saved_nozzle_mm_.load());
 
     // Clear any active print state
     if (print_phase_.load() != MockPrintPhase::IDLE) {

@@ -658,10 +658,12 @@
   <translation tag="Change Tool" fr="Changer d&apos;outil"/>
   <translation tag="Change Tool While Paused" fr="Changer d&apos;outil en pause"/>
   <translation tag="Change heater control?" fr="Changer le contrôle du chauffage ?"/>
+  <translation tag="Change nozzle diameter?" fr="Modifier le diamètre de la buse ?"/>
   <translation tag="Change printer settings through Moonraker, including uploading, rewriting and deleting files in the printer&apos;s config folder." fr="Modifie les paramètres de l&apos;imprimante via Moonraker, y compris le téléversement, la réécriture et la suppression de fichiers dans le dossier de configuration de l&apos;imprimante."/>
   <translation tag="Change tool" fr="Changer d&apos;outil"/>
   <translation tag="Changes apply immediately. Adjust during print for tuning." fr="Les modifications s&apos;appliquent immédiatement. Ajustez pendant l&apos;impression pour le réglage."/>
   <translation tag="Changes are temporary and reset on printer reboot" fr="Les modifications sont temporaires et réinitialisées au redémarrage de l&apos;imprimante"/>
+  <translation tag="Changes the selected extruder in Klipper. Requires a restart." fr="Modifie le diamètre de la buse de l’extrudeur sélectionné dans Klipper. Redémarrage requis."/>
   <translation tag="Check AFC configuration" fr="Vérifiez la configuration d&apos;AFC"/>
   <translation tag="Check Again" fr="Revérifier"/>
   <translation tag="Check Klipper console for details" fr="Consultez la console Klipper pour plus de détails"/>
@@ -954,6 +956,7 @@
   <translation tag="Could not turn the heaters off" fr="Impossible de couper les chauffes"/>
   <translation tag="Could not update filaments" fr="Impossible de mettre à jour les filaments"/>
   <translation tag="Could not verify Spoolman status. Moonraker may still be restarting." fr="Impossible de vérifier l&apos;état de Spoolman. Moonraker est peut-être encore en cours de redémarrage."/>
+  <translation tag="Could not verify the nozzle diameter in Klipper." fr="Impossible de vérifier le diamètre de la buse dans Klipper."/>
   <translation tag="Couldn&apos;t assign the tool" fr="Impossible d&apos;attribuer l&apos;outil"/>
   <translation tag="Couldn&apos;t clear the printer&apos;s gate map" fr="Impossible d&apos;effacer la table des gates de l&apos;imprimante"/>
   <translation tag="Couldn&apos;t map filament: internal error" fr="Impossible de mapper le filament : erreur interne"/>
@@ -2567,10 +2570,10 @@
   <translation tag="Nozzle clean complete" fr="Nettoyage de la buse terminé"/>
   <translation tag="Nozzle clog detected" fr="Buse bouchée détectée"/>
   <translation tag="Nozzle diameter" fr="Diamètre de la buse"/>
+  <translation tag="Nozzle diameter updated." fr="Diamètre de la buse mis à jour."/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" fr="La buse n&apos;a pas atteint {}°C — {} annulé"/>
   <translation tag="Nozzle interval" fr="Intervalle de la buse"/>
   <translation tag="Nozzle min cannot exceed max" fr="Le minimum de la buse ne peut pas dépasser le maximum"/>
-  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." fr="Le choix est enregistré uniquement sur cet écran. Les paramètres de Klipper restent inchangés."/>
   <translation tag="Nozzle target set to {}°C" fr="Cible buse réglée à {}°C"/>
   <translation tag="Nozzle temp must be 100-%d°C" fr="La température de la buse doit être entre 100 et %d°C"/>
   <translation tag="Nozzle, bed, and chamber in one widget" fr="Buse, plateau et enceinte réunis"/>
@@ -3500,6 +3503,7 @@
   <translation tag="Set %s to %s" fr="Définir %s sur %s"/>
   <translation tag="Set Active" fr="Définir actif"/>
   <translation tag="Set PIN" fr="Définir le PIN"/>
+  <translation tag="Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?" fr="Dans [{}], modifier nozzle_diameter de {} à {} mm et redémarrer Klipper ?"/>
   <translation tag="Set and watch the bed temperature" fr="Régler et suivre la température du plateau"/>
   <translation tag="Set and watch the chamber temperature" fr="Régler et suivre la température de l&apos;enceinte"/>
   <translation tag="Set and watch the nozzle temperature" fr="Régler et suivre la température de la buse"/>
@@ -4434,6 +4438,7 @@
   <translation tag="Wait for the printer&apos;s tool mapping to refresh, then try again." fr="Attendez que l’imprimante actualise l’affectation des outils, puis réessayez."/>
   <translation tag="Wait for the running INDX operation to finish" fr="Attendez la fin de l&apos;opération INDX en cours"/>
   <translation tag="Wait until the print finishes" fr="Attendez la fin de l&apos;impression"/>
+  <translation tag="Wait until the printer is idle and ready." fr="Attendez que l’imprimante soit inactive et prête."/>
   <translation tag="Waiting for %s to finish. One heater at a time." fr="En attente de la fin de %s. Un seul chauffage à la fois."/>
   <translation tag="Waiting for Moonraker..." fr="En attente de Moonraker..."/>
   <translation tag="Waiting for another box to finish." fr="En attente de la fin d&apos;une autre boîte."/>

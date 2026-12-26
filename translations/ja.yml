@@ -2571,7 +2571,12 @@ translations:
   Nozzle Temperatures: 'ノズル温度'
   Nozzle Temps: ノズル温度
   Nozzle diameter: ノズル径
-  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: 選択内容はこの画面にのみ保存されます。Klipper の設定は変更されません。
+  "Changes the selected extruder in Klipper. Requires a restart.": "Klipper で選択した押出機のノズル径を変更します。再起動が必要です。"
+  "Change nozzle diameter?": "ノズル径を変更しますか？"
+  "Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?": "[{}] の nozzle_diameter を {} mm から {} mm に変更し、Klipper を再起動しますか？"
+  "Wait until the printer is idle and ready.": "プリンターが待機状態になり、準備が整うまでお待ちください。"
+  "Could not verify the nozzle diameter in Klipper.": "Klipper のノズル径を確認できませんでした。"
+  "Nozzle diameter updated.": "ノズル径を更新しました。"
   Nozzle clean complete: ノズル清掃完了
   Nozzle clog detected: ノズルの詰まりを検出しました
   Nozzle did not reach {}°C — {} canceled: ノズルが{}°Cに達しませんでした — {}を中止しました

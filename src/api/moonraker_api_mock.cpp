@@ -6,6 +6,7 @@
 #include "ui_update_queue.h"
 
 #include "../tests/mocks/mock_printer_state.h"
+#include "app_globals.h"
 #include "env_knobs.h"
 #include "gcode_parser.h"
 #include "mock_planted_gcodes.h"
@@ -60,10 +61,6 @@ MoonrakerFileTransferAPIMock::MoonrakerFileTransferAPIMock(MoonrakerClient& clie
         "[MoonrakerFileTransferAPIMock] Created - HTTP methods will use local test files");
 }
 
-// ============================================================================
-// MoonrakerAdvancedAPIMock Implementation
-// ============================================================================
-
 MoonrakerAdvancedAPIMock::MoonrakerAdvancedAPIMock(MoonrakerClient& client, MoonrakerAPI& api)
     : MoonrakerAdvancedAPI(client, api) {}
 
@@ -79,6 +76,10 @@ MoonrakerAPIMock::MoonrakerAPIMock(MoonrakerClient& client, PrinterState& state)
     job_api_ = std::make_unique<helix::MoonrakerJobAPIMock>(client, &state);
     rest_api_ = std::make_unique<MoonrakerRestAPIMock>(client, get_http_base_url());
     timelapse_api_ = std::make_unique<MoonrakerTimelapseAPIMock>(client, get_http_base_url());
+    if (get_moonraker_client_mock() == &client && helix::env_flag("HELIX_MOCK_NOZZLE_EDIT")) {
+        set_config_files({{"printer.cfg", "[include toolhead.cfg]\n"},
+                          {"toolhead.cfg", "[extruder]\nnozzle_diameter: 0.4\n"}});
+    }
 }
 
 MoonrakerAdvancedAPIMock& MoonrakerAPIMock::advanced_mock() {
@@ -114,10 +115,6 @@ MoonrakerRestAPIMock& MoonrakerAPIMock::rest_mock() {
 MoonrakerTimelapseAPIMock& MoonrakerAPIMock::timelapse_mock() {
     return static_cast<MoonrakerTimelapseAPIMock&>(*timelapse_api_);
 }
-
-// ============================================================================
-// Connection/Subscription/Database Proxy Overrides (mock no-ops)
-// ============================================================================
 
 SubscriptionId
 MoonrakerAPIMock::subscribe_notifications(helix::SharedCallback<void(const json&)> callback) {
@@ -316,10 +313,6 @@ void MoonrakerFileAPIMock::delete_file(const std::string& filename, SuccessCallb
         on_success();
     }
 }
-
-// ============================================================================
-// MoonrakerJobAPIMock
-// ============================================================================
 
 helix::MoonrakerJobAPIMock::MoonrakerJobAPIMock(helix::IMoonrakerClient& client,
                                                 const helix::PrinterState* state)
@@ -820,6 +813,10 @@ void MoonrakerFileTransferAPIMock::upload_file(const std::string& root, const st
     // config edit actually wrote, and so a later download reads it back.
     if (root == "config" && !config_files_.empty()) {
         config_files_[path] = content;
+        if (path == "toolhead.cfg" && helix::env_flag("HELIX_MOCK_NOZZLE_EDIT")) {
+            if (auto* mock = get_moonraker_client_mock(); mock == &client_)
+                mock->stage_mock_nozzle(content);
+        }
     }
     // A gcode upload is kept on disk, so starting a print of it reads the
     // file's own metadata (layer count, estimate) as Moonraker would.

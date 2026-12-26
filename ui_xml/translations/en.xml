@@ -658,10 +658,12 @@
   <translation tag="Change Tool" en="Change Tool"/>
   <translation tag="Change Tool While Paused" en="Change Tool While Paused"/>
   <translation tag="Change heater control?" en="Change heater control?"/>
+  <translation tag="Change nozzle diameter?" en="Change nozzle diameter?"/>
   <translation tag="Change printer settings through Moonraker, including uploading, rewriting and deleting files in the printer&apos;s config folder." en="Change printer settings through Moonraker, including uploading, rewriting and deleting files in the printer&apos;s config folder."/>
   <translation tag="Change tool" en="Change tool"/>
   <translation tag="Changes apply immediately. Adjust during print for tuning." en="Changes apply immediately. Adjust during print for tuning."/>
   <translation tag="Changes are temporary and reset on printer reboot" en="Changes are temporary and reset on printer reboot"/>
+  <translation tag="Changes the selected extruder in Klipper. Requires a restart." en="Changes the selected extruder in Klipper. Requires a restart."/>
   <translation tag="Check AFC configuration" en="Check AFC configuration"/>
   <translation tag="Check Again" en="Check Again"/>
   <translation tag="Check Klipper console for details" en="Check Klipper console for details"/>
@@ -954,6 +956,7 @@
   <translation tag="Could not turn the heaters off" en="Could not turn the heaters off"/>
   <translation tag="Could not update filaments" en="Could not update filaments"/>
   <translation tag="Could not verify Spoolman status. Moonraker may still be restarting." en="Could not verify Spoolman status. Moonraker may still be restarting."/>
+  <translation tag="Could not verify the nozzle diameter in Klipper." en="Could not verify the nozzle diameter in Klipper."/>
   <translation tag="Couldn&apos;t assign the tool" en="Couldn&apos;t assign the tool"/>
   <translation tag="Couldn&apos;t clear the printer&apos;s gate map" en="Couldn&apos;t clear the printer&apos;s gate map"/>
   <translation tag="Couldn&apos;t map filament: internal error" en="Couldn&apos;t map filament: internal error"/>
@@ -2567,10 +2570,10 @@
   <translation tag="Nozzle clean complete" en="Nozzle clean complete"/>
   <translation tag="Nozzle clog detected" en="Nozzle clog detected"/>
   <translation tag="Nozzle diameter" en="Nozzle diameter"/>
+  <translation tag="Nozzle diameter updated." en="Nozzle diameter updated."/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" en="Nozzle did not reach {}°C — {} canceled"/>
   <translation tag="Nozzle interval" en="Nozzle interval"/>
   <translation tag="Nozzle min cannot exceed max" en="Nozzle min cannot exceed max"/>
-  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." en="Nozzle selection is saved on this screen only. Klipper settings stay unchanged."/>
   <translation tag="Nozzle target set to {}°C" en="Nozzle target set to {}°C"/>
   <translation tag="Nozzle temp must be 100-%d°C" en="Nozzle temp must be 100-%d°C"/>
   <translation tag="Nozzle, bed, and chamber in one widget" en="Nozzle, bed, and chamber in one widget"/>
@@ -3500,6 +3503,7 @@
   <translation tag="Set %s to %s" en="Set %s to %s"/>
   <translation tag="Set Active" en="Set Active"/>
   <translation tag="Set PIN" en="Set PIN"/>
+  <translation tag="Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?" en="Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?"/>
   <translation tag="Set and watch the bed temperature" en="Set and watch the bed temperature"/>
   <translation tag="Set and watch the chamber temperature" en="Set and watch the chamber temperature"/>
   <translation tag="Set and watch the nozzle temperature" en="Set and watch the nozzle temperature"/>
@@ -4434,6 +4438,7 @@
   <translation tag="Wait for the printer&apos;s tool mapping to refresh, then try again." en="Wait for the printer&apos;s tool mapping to refresh, then try again."/>
   <translation tag="Wait for the running INDX operation to finish" en="Wait for the running INDX operation to finish"/>
   <translation tag="Wait until the print finishes" en="Wait until the print finishes"/>
+  <translation tag="Wait until the printer is idle and ready." en="Wait until the printer is idle and ready."/>
   <translation tag="Waiting for %s to finish. One heater at a time." en="Waiting for %s to finish. One heater at a time."/>
   <translation tag="Waiting for Moonraker..." en="Waiting for Moonraker..."/>
   <translation tag="Waiting for another box to finish." en="Waiting for another box to finish."/>

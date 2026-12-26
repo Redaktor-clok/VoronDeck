@@ -881,11 +881,14 @@ class MoonrakerClientMock : public helix::MoonrakerClient {
         extruder_max_temp_ = max_temp;
     }
 
-    /**
-     * @brief Get the extruder max_temp reported in configfile.settings
-     */
+    /// Extruder max_temp reported in configfile.settings.
     [[nodiscard]] double get_extruder_max_temp() const {
         return extruder_max_temp_;
+    }
+
+    void stage_mock_nozzle(const std::string& content);
+    double mock_nozzle_mm() const {
+        return nozzle_mm_.load();
     }
 
     /**
@@ -901,9 +904,6 @@ class MoonrakerClientMock : public helix::MoonrakerClient {
         extruder_min_temp_ = min_temp;
     }
 
-    /**
-     * @brief Get the extruder min_temp reported in configfile.settings
-     */
     [[nodiscard]] double get_extruder_min_temp() const {
         return extruder_min_temp_;
     }
@@ -917,9 +917,6 @@ class MoonrakerClientMock : public helix::MoonrakerClient {
         extruder_min_extrude_temp_ = min_extrude_temp;
     }
 
-    /**
-     * @brief Get the extruder min_extrude_temp reported in configfile.settings
-     */
     [[nodiscard]] double get_extruder_min_extrude_temp() const {
         return extruder_min_extrude_temp_;
     }
@@ -2154,6 +2151,8 @@ class MoonrakerClientMock : public helix::MoonrakerClient {
     mutable std::mutex forced_gcode_error_mutex_;
 
     // Temperature simulation state
+    std::atomic<double> nozzle_mm_{0.4};
+    std::atomic<double> saved_nozzle_mm_{0.4};
     std::atomic<double> extruder_temp_{25.0};  // Current temperature
     std::atomic<double> extruder_target_{0.0}; // Target temperature (0 = off)
     std::atomic<double> bed_temp_{25.0};       // Current temperature

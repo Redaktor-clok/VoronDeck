@@ -2720,7 +2720,12 @@ translations:
   Nozzle Temperatures: 'Températures des buses'
   Nozzle Temps: Temp. des buses
   Nozzle diameter: Diamètre de la buse
-  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: Le choix est enregistré uniquement sur cet écran. Les paramètres de Klipper restent inchangés.
+  "Changes the selected extruder in Klipper. Requires a restart.": "Modifie le diamètre de la buse de l’extrudeur sélectionné dans Klipper. Redémarrage requis."
+  "Change nozzle diameter?": "Modifier le diamètre de la buse ?"
+  "Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?": "Dans [{}], modifier nozzle_diameter de {} à {} mm et redémarrer Klipper ?"
+  "Wait until the printer is idle and ready.": "Attendez que l’imprimante soit inactive et prête."
+  "Could not verify the nozzle diameter in Klipper.": "Impossible de vérifier le diamètre de la buse dans Klipper."
+  "Nozzle diameter updated.": "Diamètre de la buse mis à jour."
   Nozzle clean complete: Nettoyage de la buse terminé
   Nozzle clog detected: Buse bouchée détectée
   Nozzle did not reach {}°C — {} canceled: La buse n'a pas atteint {}°C — {} annulé

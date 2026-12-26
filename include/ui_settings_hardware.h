@@ -5,6 +5,7 @@
 
 #include "ui_observer_guard.h"
 
+#include "klipper_config_editor.h"
 #include "lvgl/lvgl.h"
 #include "overlay_base.h"
 #include "static_panel_registry.h"
@@ -48,6 +49,13 @@ class HardwareSettingsOverlay : public OverlayBase {
     void select_nozzle(int index);
     void save_diameter(int index);
 
+    void read_diameter(double expected = 0);
+    void write_diameter(const std::string& section, double from, double to);
+    void finish_edit(bool success);
+
+    system::KlipperConfigEditor nozzle_editor_;
+    bool saving_ = false;
+    double current_mm_ = 0;
     ObserverGuard tool_observer_;
     ObserverGuard extruder_observer_;
     std::string printer_id_;

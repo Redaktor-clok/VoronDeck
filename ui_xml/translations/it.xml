@@ -658,10 +658,12 @@
   <translation tag="Change Tool" it="Cambia utensile"/>
   <translation tag="Change Tool While Paused" it="Cambia utensile in pausa"/>
   <translation tag="Change heater control?" it="Cambiare il controllo del riscaldatore?"/>
+  <translation tag="Change nozzle diameter?" it="Modificare il diametro dell’ugello?"/>
   <translation tag="Change printer settings through Moonraker, including uploading, rewriting and deleting files in the printer&apos;s config folder." it="Modifica le impostazioni della stampante tramite Moonraker, incluso caricare, riscrivere ed eliminare file nella cartella di configurazione della stampante."/>
   <translation tag="Change tool" it="Cambia utensile"/>
   <translation tag="Changes apply immediately. Adjust during print for tuning." it="Le modifiche si applicano immediatamente. Regolare durante la stampa per la messa a punto."/>
   <translation tag="Changes are temporary and reset on printer reboot" it="Le modifiche sono temporanee e si resettano al riavvio della stampante"/>
+  <translation tag="Changes the selected extruder in Klipper. Requires a restart." it="Modifica il diametro dell’ugello dell’estrusore selezionato in Klipper. Richiede un riavvio."/>
   <translation tag="Check AFC configuration" it="Controlla la configurazione di AFC"/>
   <translation tag="Check Again" it="Ricontrolla"/>
   <translation tag="Check Klipper console for details" it="Controlla la console di Klipper per i dettagli"/>
@@ -954,6 +956,7 @@
   <translation tag="Could not turn the heaters off" it="Impossibile spegnere i riscaldatori"/>
   <translation tag="Could not update filaments" it="Impossibile aggiornare i filamenti"/>
   <translation tag="Could not verify Spoolman status. Moonraker may still be restarting." it="Impossibile verificare lo stato di Spoolman. Moonraker potrebbe essere ancora in riavvio."/>
+  <translation tag="Could not verify the nozzle diameter in Klipper." it="Impossibile verificare il diametro dell’ugello in Klipper."/>
   <translation tag="Couldn&apos;t assign the tool" it="Impossibile assegnare lo strumento"/>
   <translation tag="Couldn&apos;t clear the printer&apos;s gate map" it="Impossibile svuotare la mappa dei gate della stampante"/>
   <translation tag="Couldn&apos;t map filament: internal error" it="Impossibile mappare il filamento: errore interno"/>
@@ -2567,10 +2570,10 @@
   <translation tag="Nozzle clean complete" it="Pulizia ugello completata"/>
   <translation tag="Nozzle clog detected" it="Rilevata ostruzione dell&apos;ugello"/>
   <translation tag="Nozzle diameter" it="Diametro dell’ugello"/>
+  <translation tag="Nozzle diameter updated." it="Diametro dell’ugello aggiornato."/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" it="L&apos;ugello non ha raggiunto {}°C — {} annullato"/>
   <translation tag="Nozzle interval" it="Intervallo ugello"/>
   <translation tag="Nozzle min cannot exceed max" it="Il minimo dell’ugello non può superare il massimo"/>
-  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." it="La scelta viene salvata solo su questo schermo. Le impostazioni di Klipper restano invariate."/>
   <translation tag="Nozzle target set to {}°C" it="Obiettivo ugello impostato a {}°C"/>
   <translation tag="Nozzle temp must be 100-%d°C" it="La temperatura dell’ugello deve essere 100-%d°C"/>
   <translation tag="Nozzle, bed, and chamber in one widget" it="Ugello, piano e camera in un widget"/>
@@ -3500,6 +3503,7 @@
   <translation tag="Set %s to %s" it="Imposta %s su %s"/>
   <translation tag="Set Active" it="Imposta attivo"/>
   <translation tag="Set PIN" it="Imposta PIN"/>
+  <translation tag="Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?" it="In [{}], modificare nozzle_diameter da {} a {} mm e riavviare Klipper?"/>
   <translation tag="Set and watch the bed temperature" it="Imposta e monitora la temperatura piano"/>
   <translation tag="Set and watch the chamber temperature" it="Imposta e monitora la temperatura camera"/>
   <translation tag="Set and watch the nozzle temperature" it="Imposta e monitora la temperatura ugello"/>
@@ -4434,6 +4438,7 @@
   <translation tag="Wait for the printer&apos;s tool mapping to refresh, then try again." it="Attendi che la stampante aggiorni l’assegnazione degli strumenti, quindi riprova."/>
   <translation tag="Wait for the running INDX operation to finish" it="Attendi la fine dell&apos;operazione INDX in corso"/>
   <translation tag="Wait until the print finishes" it="Attendi che la stampa finisca"/>
+  <translation tag="Wait until the printer is idle and ready." it="Attendi che la stampante sia inattiva e pronta."/>
   <translation tag="Waiting for %s to finish. One heater at a time." it="In attesa che %s finisca. Un riscaldatore alla volta."/>
   <translation tag="Waiting for Moonraker..." it="In attesa di Moonraker..."/>
   <translation tag="Waiting for another box to finish." it="In attesa che un&apos;altra scatola finisca."/>

@@ -364,7 +364,15 @@ std::optional<std::string> KlipperConfigEditor::set_value(const std::string& con
     // A bare `key:` has no spacing to preserve.
     if (spacing.empty() && !new_value.empty())
         spacing = " ";
-    lines[target] = prefix + spacing + new_value;
+    // Keep unit notes and tool-specific comments on the edited line.
+    auto comment = key == "nozzle_diameter" ? raw_line.find_first_of("#;", value_start)
+                                             : std::string::npos;
+    if (comment != std::string::npos) {
+        while (comment > value_start && (raw_line[comment - 1] == ' ' || raw_line[comment - 1] == '\t'))
+            --comment;
+    }
+    lines[target] = prefix + spacing + new_value +
+                    (comment == std::string::npos ? "" : raw_line.substr(comment));
 
     bool trailing = !content.empty() && content.back() == '\n';
     return join_lines(lines, trailing);

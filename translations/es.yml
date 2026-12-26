@@ -2705,7 +2705,12 @@ translations:
   Nozzle Temperatures: 'Temperaturas de boquilla'
   Nozzle Temps: Temps de boquilla
   Nozzle diameter: Diámetro de la boquilla
-  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: La selección se guarda solo en esta pantalla. Los ajustes de Klipper no cambian.
+  "Changes the selected extruder in Klipper. Requires a restart.": "Cambia el diámetro de la boquilla del extrusor seleccionado en Klipper. Requiere reinicio."
+  "Change nozzle diameter?": "¿Cambiar el diámetro de la boquilla?"
+  "Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?": "¿Cambiar nozzle_diameter en [{}] de {} a {} mm y reiniciar Klipper?"
+  "Wait until the printer is idle and ready.": "Espera a que la impresora esté inactiva y lista."
+  "Could not verify the nozzle diameter in Klipper.": "No se pudo verificar el diámetro de la boquilla en Klipper."
+  "Nozzle diameter updated.": "Diámetro de la boquilla actualizado."
   Nozzle clean complete: Limpieza de boquilla completa
   Nozzle clog detected: Se detectó una obstrucción en la boquilla
   Nozzle did not reach {}°C — {} canceled: La boquilla no alcanzó {}°C — se canceló {}

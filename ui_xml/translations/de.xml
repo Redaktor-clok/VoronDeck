@@ -658,10 +658,12 @@
   <translation tag="Change Tool" de="Werkzeug wechseln"/>
   <translation tag="Change Tool While Paused" de="Werkzeug während Pause wechseln"/>
   <translation tag="Change heater control?" de="Heizungsregelung ändern?"/>
+  <translation tag="Change nozzle diameter?" de="Düsendurchmesser ändern?"/>
   <translation tag="Change printer settings through Moonraker, including uploading, rewriting and deleting files in the printer&apos;s config folder." de="Ändert Druckereinstellungen über Moonraker, einschließlich Hochladen, Überschreiben und Löschen von Dateien im Konfigurationsordner des Druckers."/>
   <translation tag="Change tool" de="Werkzeug wechseln"/>
   <translation tag="Changes apply immediately. Adjust during print for tuning." de="Änderungen werden sofort angewendet. Während des Drucks zur Feinabstimmung anpassen."/>
   <translation tag="Changes are temporary and reset on printer reboot" de="Änderungen sind temporär und werden beim Neustart des Druckers zurückgesetzt"/>
+  <translation tag="Changes the selected extruder in Klipper. Requires a restart." de="Ändert den Düsendurchmesser des gewählten Extruders in Klipper. Neustart erforderlich."/>
   <translation tag="Check AFC configuration" de="Prüfen Sie die AFC-Konfiguration"/>
   <translation tag="Check Again" de="Erneut prüfen"/>
   <translation tag="Check Klipper console for details" de="Details finden Sie in der Klipper-Konsole"/>
@@ -954,6 +956,7 @@
   <translation tag="Could not turn the heaters off" de="Die Heizungen konnten nicht ausgeschaltet werden"/>
   <translation tag="Could not update filaments" de="Filamente konnten nicht aktualisiert werden"/>
   <translation tag="Could not verify Spoolman status. Moonraker may still be restarting." de="Spoolman-Status konnte nicht überprüft werden. Moonraker startet möglicherweise noch neu."/>
+  <translation tag="Could not verify the nozzle diameter in Klipper." de="Der Düsendurchmesser in Klipper konnte nicht geprüft werden."/>
   <translation tag="Couldn&apos;t assign the tool" de="Werkzeug konnte nicht zugewiesen werden"/>
   <translation tag="Couldn&apos;t clear the printer&apos;s gate map" de="Gate-Zuordnung des Druckers konnte nicht geleert werden"/>
   <translation tag="Couldn&apos;t map filament: internal error" de="Filament-Zuordnung nicht möglich: interner Fehler"/>
@@ -2567,10 +2570,10 @@
   <translation tag="Nozzle clean complete" de="Düsenreinigung abgeschlossen"/>
   <translation tag="Nozzle clog detected" de="Verstopfte Düse erkannt"/>
   <translation tag="Nozzle diameter" de="Düsendurchmesser"/>
+  <translation tag="Nozzle diameter updated." de="Düsendurchmesser aktualisiert."/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" de="Düse erreichte {}°C nicht — {} abgebrochen"/>
   <translation tag="Nozzle interval" de="Intervall Düse"/>
   <translation tag="Nozzle min cannot exceed max" de="Düse min darf max nicht überschreiten"/>
-  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." de="Die Auswahl wird nur auf diesem Display gespeichert. Die Klipper-Einstellungen bleiben unverändert."/>
   <translation tag="Nozzle target set to {}°C" de="Düsen-Zieltemperatur auf {}°C gesetzt"/>
   <translation tag="Nozzle temp must be 100-%d°C" de="Düsentemperatur muss 100-%d°C betragen"/>
   <translation tag="Nozzle, bed, and chamber in one widget" de="Düse, Bett und Kammer in einem Widget"/>
@@ -3500,6 +3503,7 @@
   <translation tag="Set %s to %s" de="%s auf %s setzen"/>
   <translation tag="Set Active" de="Aktiv setzen"/>
   <translation tag="Set PIN" de="PIN festlegen"/>
+  <translation tag="Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?" de="In [{}] nozzle_diameter von {} auf {} mm ändern und Klipper neu starten?"/>
   <translation tag="Set and watch the bed temperature" de="Betttemperatur setzen und verfolgen"/>
   <translation tag="Set and watch the chamber temperature" de="Kammertemperatur setzen und verfolgen"/>
   <translation tag="Set and watch the nozzle temperature" de="Düsentemperatur setzen und verfolgen"/>
@@ -4434,6 +4438,7 @@
   <translation tag="Wait for the printer&apos;s tool mapping to refresh, then try again." de="Warten Sie, bis der Drucker die Werkzeugzuordnung aktualisiert hat, und versuchen Sie es erneut."/>
   <translation tag="Wait for the running INDX operation to finish" de="Warten Sie, bis der laufende INDX-Vorgang abgeschlossen ist"/>
   <translation tag="Wait until the print finishes" de="Warten Sie, bis der Druck abgeschlossen ist"/>
+  <translation tag="Wait until the printer is idle and ready." de="Warten Sie, bis der Drucker im Leerlauf und bereit ist."/>
   <translation tag="Waiting for %s to finish. One heater at a time." de="Warte, bis %s fertig ist. Nur eine Heizung gleichzeitig."/>
   <translation tag="Waiting for Moonraker..." de="Warte auf Moonraker..."/>
   <translation tag="Waiting for another box to finish." de="Warte, bis eine andere Box fertig ist."/>

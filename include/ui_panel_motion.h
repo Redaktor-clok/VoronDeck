@@ -453,6 +453,8 @@ class MotionPanel : public OverlayBase {
     ObserverGuard bed_moves_observer_;
     ObserverGuard homed_axes_observer_;
     ObserverGuard jog_ready_observer_;
+    ObserverGuard jog_print_observer_;
+    ObserverGuard jog_spool_observer_;
     ObserverGuard layout_observer_;
     /// Redraws the plate when the bed-occupancy verdict or outlines change.
     ObserverGuard bed_occupancy_observer_;

@@ -93,8 +93,7 @@ std::string quick_pid_refusal(const std::string& heater, bool check_panel = true
         lv_subject_get_int(state.network_state().get_klippy_state_subject()) !=
             static_cast<int>(helix::KlippyState::READY))
         return lv_tr("Printer is not ready");
-    if (lv_subject_get_int(state.print_state().get_print_active_subject()) != 0 ||
-        state.is_blocking_operation_active())
+    if (state.print_state().job_active() || state.is_blocking_operation_active())
         return lv_tr("Printer is busy");
     auto* panel = existing_pid_cal_panel();
     if (check_panel && panel &&
@@ -796,10 +795,6 @@ void PIDCalibrationPanel::teardown_pid_graph() {
     spdlog::debug("[{}] PID temp graph destroyed", get_name());
 }
 
-// ============================================================================
-// GCODE COMMANDS
-// ============================================================================
-
 void PIDCalibrationPanel::send_pid_calibrate() {
     if (!api_) {
         spdlog::error("[PIDCal] No IMoonrakerAPI");
@@ -1069,6 +1064,12 @@ void PIDCalibrationPanel::handle_start_clicked() {
 }
 
 void PIDCalibrationPanel::begin_calibration(CalibMethod method) {
+    // A print can claim the heater while this panel is open or a migration is finishing.
+    if (get_printer_state().print_state().job_active()) {
+        set_state(State::IDLE);
+        NOTIFY_WARNING("{}", lv_tr("Printer is busy"));
+        return;
+    }
     calibration_receipt_.begin(helix::Config::get_instance()->df());
     run_heater_ = heater_name();
     run_extruder_ = quick_request_ && selected_heater_ == Heater::EXTRUDER ? quick_request_->object
@@ -1084,9 +1085,7 @@ void PIDCalibrationPanel::begin_calibration(CalibMethod method) {
 void PIDCalibrationPanel::confirm_migration() {
     const bool to_mpc = selected_method_ == CalibMethod::MPC;
 
-    // Start looks like the dangerous button, but Cancel is the one that bites:
-    // aborting a running calibration is M112 plus a firmware restart. Confirm
-    // before the config is touched, so declining costs nothing.
+    // Confirm before migration because aborting calibration requires M112 and a restart.
     const char* what =
         to_mpc ? lv_tr("Switching to MPC changes how this heater is controlled, then calibrates "
                        "it. That takes several minutes at temperature.")

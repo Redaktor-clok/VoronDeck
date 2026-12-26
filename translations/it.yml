@@ -2705,7 +2705,12 @@ translations:
   Nozzle Temperatures: 'Temperature degli ugelli'
   Nozzle Temps: Temp. ugelli
   Nozzle diameter: Diametro dell’ugello
-  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: La scelta viene salvata solo su questo schermo. Le impostazioni di Klipper restano invariate.
+  "Changes the selected extruder in Klipper. Requires a restart.": "Modifica il diametro dell’ugello dell’estrusore selezionato in Klipper. Richiede un riavvio."
+  "Change nozzle diameter?": "Modificare il diametro dell’ugello?"
+  "Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?": "In [{}], modificare nozzle_diameter da {} a {} mm e riavviare Klipper?"
+  "Wait until the printer is idle and ready.": "Attendi che la stampante sia inattiva e pronta."
+  "Could not verify the nozzle diameter in Klipper.": "Impossibile verificare il diametro dell’ugello in Klipper."
+  "Nozzle diameter updated.": "Diametro dell’ugello aggiornato."
   Nozzle clean complete: Pulizia ugello completata
   Nozzle clog detected: Rilevata ostruzione dell'ugello
   Nozzle did not reach {}°C — {} canceled: L'ugello non ha raggiunto {}°C — {} annullato

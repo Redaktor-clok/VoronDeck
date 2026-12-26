@@ -196,26 +196,28 @@ TEST_CASE_METHOD(HomePreferencesFixture,
     CHECK_FALSE(preferences.save());
 }
 
-TEST_CASE_METHOD(HomePreferencesFixture, "Nozzle choices follow the printer and physical head",
-                 "[home-preferences][config][nozzle]") {
+TEST_CASE("Only the live nozzle of the selected Klipper extruder can be changed",
+          "[home-preferences][config][nozzle]") {
     using namespace helix::settings::nozzle;
-    CHECK(configured_mm("extruder", {"extruder", "heater_bed"}, {0.6}) == 0.6);
-    CHECK(configured_mm("extruder", {"extruder", "extruder"}, {0.6}) == 0.6);
-    CHECK(configured_mm("extruder3", {"extruder3", "extruder"}, {0.4, 0.8}) == 0.8);
-    CHECK(configured_mm("extruder", {"extruder", "extruder3"}, {0.8}) == 0.0);
-    auto* backend = use_memory_storage();
-    CHECK(selection(config, "extruder") == 0);
-    REQUIRE(save(config, "extruder", 7));
-    CHECK(config.get<int>(config.df() + "nozzle_sizes_um/extruder", 0) == 400);
-    CHECK(selection(config, "extruder1") == 0);
-    REQUIRE(config.set_active_printer("printer-b"));
-    CHECK(selection(config, "extruder") == 0);
-    REQUIRE(config.set_active_printer("printer-a"));
-    CHECK_FALSE(save(config, "extruder", 99));
-    backend->ro = true;
-    CHECK_FALSE(save(config, "extruder", 0));
-    CHECK(selection(config, "extruder") == 7);
-    backend->ro = false;
-    REQUIRE(save(config, "extruder", 0));
-    CHECK(selection(config, "extruder") == 0);
+    CHECK(requested_mm(0) == 0);
+    CHECK(requested_mm(-1) == 0);
+    CHECK(requested_mm(99) == 0);
+    CHECK(requested_mm(9) == 0.6);
+    auto cfg = system::KlipperConfigEditor::parse_structure(
+        "[extruder]\nnozzle_diameter: 0.4 # brass\n[extruder3]\nnozzle_diameter = 0.8\n");
+    const auto& base = cfg.sections.at("extruder");
+    CHECK(matches(base, "extruder", 0.4));
+    CHECK_FALSE(matches(base, "extruder", 0.6));
+    CHECK_FALSE(matches(base, "extruder3", 0.4));
+    CHECK(matches(cfg.sections.at("extruder3"), "extruder3", 0.8));
+    const auto edit = system::KlipperConfigEditor::set_value(
+        "[extruder]\nnozzle_diameter: 0.4 # brass\n[extruder3]\nnozzle_diameter = 0.8\n",
+        "extruder", "nozzle_diameter", "0.6");
+    REQUIRE(edit);
+    CHECK(*edit == "[extruder]\nnozzle_diameter: 0.6 # brass\n[extruder3]\nnozzle_diameter = 0.8\n");
+    for (auto line : {"pin: PA0", "nozzle_diameter: xyz", "nozzle_diameter: 0.4mm",
+                      "nozzle_diameter: 0.4\nnozzle_diameter: 0.4"}) {
+        auto bad = system::KlipperConfigEditor::parse_structure(std::string("[extruder]\n") + line + "\n");
+        CHECK_FALSE(matches(bad.sections.at("extruder"), "extruder", 0.4));
+    }
 }

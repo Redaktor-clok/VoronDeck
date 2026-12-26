@@ -658,10 +658,12 @@
   <translation tag="Change Tool" zh="切换工具"/>
   <translation tag="Change Tool While Paused" zh="暂停时切换工具"/>
   <translation tag="Change heater control?" zh="更改加热器控制？"/>
+  <translation tag="Change nozzle diameter?" zh="更改喷嘴直径？"/>
   <translation tag="Change printer settings through Moonraker, including uploading, rewriting and deleting files in the printer&apos;s config folder." zh="通过Moonraker更改打印机设置，包括上传、改写和删除打印机配置文件夹中的文件。"/>
   <translation tag="Change tool" zh="切换工具"/>
   <translation tag="Changes apply immediately. Adjust during print for tuning." zh="更改立即生效。可在打印时调整进行调优。"/>
   <translation tag="Changes are temporary and reset on printer reboot" zh="更改是临时的，打印机重启后会重置"/>
+  <translation tag="Changes the selected extruder in Klipper. Requires a restart." zh="修改 Klipper 中所选挤出机的喷嘴直径。需要重启。"/>
   <translation tag="Check AFC configuration" zh="请检查 AFC 配置"/>
   <translation tag="Check Again" zh="重新检查"/>
   <translation tag="Check Klipper console for details" zh="详情请查看 Klipper 控制台"/>
@@ -954,6 +956,7 @@
   <translation tag="Could not turn the heaters off" zh="无法关闭加热"/>
   <translation tag="Could not update filaments" zh="无法更新耗材"/>
   <translation tag="Could not verify Spoolman status. Moonraker may still be restarting." zh="无法验证 Spoolman 状态。Moonraker 可能仍在重启中。"/>
+  <translation tag="Could not verify the nozzle diameter in Klipper." zh="无法验证 Klipper 中的喷嘴直径。"/>
   <translation tag="Couldn&apos;t assign the tool" zh="无法分配工具"/>
   <translation tag="Couldn&apos;t clear the printer&apos;s gate map" zh="无法清空打印机的通道映射"/>
   <translation tag="Couldn&apos;t map filament: internal error" zh="无法映射耗材：内部错误"/>
@@ -2567,10 +2570,10 @@
   <translation tag="Nozzle clean complete" zh="喷嘴清洁完成"/>
   <translation tag="Nozzle clog detected" zh="检测到喷嘴堵塞"/>
   <translation tag="Nozzle diameter" zh="喷嘴直径"/>
+  <translation tag="Nozzle diameter updated." zh="喷嘴直径已更新。"/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" zh="喷嘴未达到 {}°C — {} 已取消"/>
   <translation tag="Nozzle interval" zh="喷嘴间隔"/>
   <translation tag="Nozzle min cannot exceed max" zh="喷嘴最低温度不能超过最高温度"/>
-  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." zh="所选值仅保存在此屏幕上。Klipper 设置保持不变。"/>
   <translation tag="Nozzle target set to {}°C" zh="喷嘴目标已设为 {}°C"/>
   <translation tag="Nozzle temp must be 100-%d°C" zh="喷嘴温度必须为 100-%d°C"/>
   <translation tag="Nozzle, bed, and chamber in one widget" zh="喷嘴、热床和腔体合为一个小组件"/>
@@ -3500,6 +3503,7 @@
   <translation tag="Set %s to %s" zh="将 %s 设置为 %s"/>
   <translation tag="Set Active" zh="设为活动"/>
   <translation tag="Set PIN" zh="设置 PIN"/>
+  <translation tag="Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?" zh="将 [{}] 中的 nozzle_diameter 从 {} 毫米改为 {} 毫米并重启 Klipper？"/>
   <translation tag="Set and watch the bed temperature" zh="设置并监控热床温度"/>
   <translation tag="Set and watch the chamber temperature" zh="设置并监控腔体温度"/>
   <translation tag="Set and watch the nozzle temperature" zh="设置并监控喷嘴温度"/>
@@ -4434,6 +4438,7 @@
   <translation tag="Wait for the printer&apos;s tool mapping to refresh, then try again." zh="请等待打印机更新工具映射，然后重试。"/>
   <translation tag="Wait for the running INDX operation to finish" zh="请等待正在进行的INDX操作完成"/>
   <translation tag="Wait until the print finishes" zh="请等待打印完成"/>
+  <translation tag="Wait until the printer is idle and ready." zh="请等待打印机空闲并就绪。"/>
   <translation tag="Waiting for %s to finish. One heater at a time." zh="正在等待 %s 完成。一次只能使用一个加热器。"/>
   <translation tag="Waiting for Moonraker..." zh="正在等待 Moonraker..."/>
   <translation tag="Waiting for another box to finish." zh="正在等待另一个料盒完成。"/>

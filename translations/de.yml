@@ -2713,7 +2713,12 @@ translations:
   Nozzle Temperatures: 'Düsentemperaturen'
   Nozzle Temps: Düsentemperaturen
   Nozzle diameter: Düsendurchmesser
-  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: Die Auswahl wird nur auf diesem Display gespeichert. Die Klipper-Einstellungen bleiben unverändert.
+  "Changes the selected extruder in Klipper. Requires a restart.": "Ändert den Düsendurchmesser des gewählten Extruders in Klipper. Neustart erforderlich."
+  "Change nozzle diameter?": "Düsendurchmesser ändern?"
+  "Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?": "In [{}] nozzle_diameter von {} auf {} mm ändern und Klipper neu starten?"
+  "Wait until the printer is idle and ready.": "Warten Sie, bis der Drucker im Leerlauf und bereit ist."
+  "Could not verify the nozzle diameter in Klipper.": "Der Düsendurchmesser in Klipper konnte nicht geprüft werden."
+  "Nozzle diameter updated.": "Düsendurchmesser aktualisiert."
   Nozzle clean complete: Düsenreinigung abgeschlossen
   Nozzle clog detected: Verstopfte Düse erkannt
   Nozzle did not reach {}°C — {} canceled: Düse erreichte {}°C nicht — {} abgebrochen

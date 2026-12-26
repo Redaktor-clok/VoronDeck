@@ -2827,7 +2827,12 @@ translations:
   Nozzle did not reach {}°C — {} canceled: Сопло не нагрелось до {}°C — «{}» отменено
   Nozzle interval: 'Интервал сопла'
   Nozzle min cannot exceed max: Минимум сопла не может превышать максимум
-  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: Выбор сохраняется только на экране. Настройки Klipper не меняются.
+  "Changes the selected extruder in Klipper. Requires a restart.": "Меняет диаметр сопла выбранного экструдера в Klipper. Требуется перезапуск."
+  "Change nozzle diameter?": "Изменить диаметр сопла?"
+  "Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?": "В секции [{}] изменить nozzle_diameter с {} на {} мм и перезапустить Klipper?"
+  "Wait until the printer is idle and ready.": "Дождитесь, пока принтер освободится и будет готов к работе."
+  "Could not verify the nozzle diameter in Klipper.": "Не удалось проверить диаметр сопла в Klipper."
+  "Nozzle diameter updated.": "Диаметр сопла обновлён."
   Nozzle target set to {}°C: Целевая температура сопла {}°C
   Nozzle temp must be 100-%d°C: Температура сопла должна быть 100-%d°C
   Nozzle, bed, and chamber in one widget: Сопло, стол и камера в одном виджете

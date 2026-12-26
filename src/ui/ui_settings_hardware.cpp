@@ -4,6 +4,7 @@
 #include "ui_settings_hardware.h"
 
 #include "ui_callback_helpers.h"
+#include "ui_modal.h"
 #include "ui_nav.h"
 #include "ui_panel_power.h"
 #include "ui_settings_fans.h"
@@ -13,9 +14,12 @@
 #include "ui_toast_manager.h"
 
 #include "app_globals.h"
+#include "config.h"
+#include "connection_state.h"
 #include "display_numbering.h"
 #include "hardware_validator.h"
 #include "i_moonraker_api.h"
+#include "i_moonraker_client.h"
 #include "nozzle_preferences.h"
 #include "observer_factory.h"
 #include "printer_state.h"
@@ -123,6 +127,7 @@ void HardwareSettingsOverlay::refresh_nozzles() {
     const auto& tools = ToolState::instance();
     const auto printer = Config::get_instance()->get_active_printer_id();
     if (printer != printer_id_) {
+        current_mm_ = 0;
         selected_key_.clear();
         printer_id_ = printer;
     }
@@ -132,13 +137,14 @@ void HardwareSettingsOverlay::refresh_nozzles() {
     int active = 0;
     int selected = -1;
     for (const auto& head : tools.physical_heads()) {
-        if (!head.extruder_name || !is_extruder_name(*head.extruder_name)) {
+        if (head.tool_indices.empty() || !head.extruder_name ||
+            !is_extruder_name(*head.extruder_name)) {
             continue;
         }
         const auto label = ui::tool_label(head.tool_indices.front());
         std::string key = *head.extruder_name;
-        if (tools.heads_share_heater()) {
-            key += "_" + label;
+        if (std::find(nozzle_keys_.begin(), nozzle_keys_.end(), key) != nozzle_keys_.end()) {
+            continue;
         }
         if (head.holds_tool(tools.active_tool_index())) {
             active = static_cast<int>(nozzle_keys_.size());
@@ -152,6 +158,7 @@ void HardwareSettingsOverlay::refresh_nozzles() {
         }
         labels += label;
     }
+    lv_obj_set_state(dropdown, LV_STATE_DISABLED, saving_);
     lv_obj_set_flag(group, LV_OBJ_FLAG_HIDDEN, printer.empty() || nozzle_keys_.empty());
     if (printer.empty() || nozzle_keys_.empty()) {
         selected_key_.clear();
@@ -177,16 +184,14 @@ void HardwareSettingsOverlay::select_nozzle(int index) {
     if (!dropdown) {
         return;
     }
+    const bool changed = selected_key_ != nozzle_keys_[index];
     selected_key_ = nozzle_keys_[index];
-    const auto extruder = selected_key_.substr(0, selected_key_.find('_'));
-    const auto& discovery = get_printer_state().get_discovery();
-    std::string options = lv_tr("Auto");
-    if (const auto& machine = discovery.fit_machine()) {
-        const double mm =
-            nozzle::configured_mm(extruder, discovery.heaters(), machine->nozzle_diameters);
-        if (mm > 0) {
-            options += fmt::format(" · {:g} {}", mm, lv_tr("mm"));
-        }
+    if (changed) {
+        current_mm_ = 0;
+    }
+    std::string options = current_mm_ > 0 ? fmt::format("{:g} {}", current_mm_, lv_tr("mm")) : "—";
+    if (saving_) {
+        options = lv_tr("Saving...");
     }
     for (int size : nozzle::sizes_um) {
         if (size > 0) {
@@ -196,19 +201,156 @@ void HardwareSettingsOverlay::select_nozzle(int index) {
     if (options != lv_dropdown_get_options(dropdown)) {
         lv_dropdown_set_options(dropdown, options.c_str());
     }
-    lv_dropdown_set_selected(dropdown, nozzle::selection(config, selected_key_));
+    lv_dropdown_set_selected(dropdown, 0);
+    lv_obj_set_state(dropdown, LV_STATE_DISABLED, saving_ || current_mm_ <= 0);
+    if (changed && !saving_) {
+        read_diameter();
+    }
+}
+
+namespace {
+bool can_edit_nozzle() {
+    auto& state = get_printer_state();
+    auto& network = state.network_state();
+    auto& job = state.print_state();
+    return get_moonraker_api() &&
+           lv_subject_get_int(network.get_printer_connection_state_subject()) ==
+               static_cast<int>(ConnectionState::CONNECTED) &&
+           lv_subject_get_int(network.get_klippy_state_subject()) ==
+               static_cast<int>(KlippyState::READY) &&
+           !state.is_paused() && !job.job_active() &&
+           !lv_subject_get_int(job.get_job_holds_machine_subject()) &&
+           !state.is_external_blocking_operation_active();
+}
+} // namespace
+
+void HardwareSettingsOverlay::read_diameter(double expected) {
+    auto* api = get_moonraker_api();
+    if (!api || selected_key_.empty()) {
+        finish_edit(false);
+        return;
+    }
+    const auto section = selected_key_;
+    auto receive = [this, token = object_lifetime_.token(), api, section, expected,
+                    printer = printer_id_](double mm) {
+        token.defer([this, api, printer, section, mm, expected] {
+            if (api != get_moonraker_api() ||
+                printer != Config::get_instance()->get_active_printer_id() ||
+                section != selected_key_) {
+                if (expected > 0) {
+                    finish_edit(false);
+                }
+                return;
+            }
+            if (expected == 0 && saving_) {
+                return;
+            }
+            current_mm_ = mm;
+            if (expected > 0 || !mm) {
+                finish_edit(nozzle::same(mm, expected));
+            } else if (is_visible()) {
+                refresh_nozzles();
+            }
+        });
+    };
+    api->get_client().send_jsonrpc(
+        "printer.objects.query", {{"objects", {{"configfile", {"settings"}}}}},
+        [section, receive](const nlohmann::json& reply) {
+            const nlohmann::json::json_pointer path("/result/status/configfile/settings/" +
+                                                    section + "/nozzle_diameter");
+            double mm =
+                reply.contains(path) && reply[path].is_number() ? reply[path].get<double>() : 0;
+            receive(std::isfinite(mm) && mm > 0 ? mm : 0);
+        },
+        [receive](const MoonrakerError&) { receive(0); }, 8000);
 }
 
 void HardwareSettingsOverlay::save_diameter(int index) {
-    auto& config = *Config::get_instance();
-    if (printer_id_ != config.get_active_printer_id()) {
-        refresh_nozzles();
+    const double to = nozzle::requested_mm(index);
+    const double from = current_mm_;
+    const auto section = selected_key_;
+    const auto printer = printer_id_;
+    refresh_nozzles(); // Keep showing the live value on cancel or failure.
+    if (!to || !from || saving_ || nozzle::same(from, to) || !is_extruder_name(section) ||
+        printer != printer_id_ || section != selected_key_) {
         return;
     }
-    if (!nozzle::save(config, selected_key_, index)) {
-        ToastManager::instance().show(ToastSeverity::ERROR, lv_tr("Failed to save settings"));
+    if (!can_edit_nozzle()) {
+        ToastManager::instance().show(ToastSeverity::ERROR,
+                                      lv_tr("Wait until the printer is idle and ready."));
+        return;
+    }
+    const auto message = fmt::format(
+        lv_tr("Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?"), section, from, to);
+    ui::ConfirmOptions opts;
+    opts.owner_token = lifetime_.token();
+    ui::modal_confirm(
+        lv_tr("Change nozzle diameter?"), message.c_str(), ModalSeverity::Warning,
+        lv_tr("Save & Restart"),
+        [this, section, from, to, printer] {
+            if (!saving_ && is_visible() &&
+                printer == Config::get_instance()->get_active_printer_id() &&
+                section == selected_key_ && nozzle::same(current_mm_, from) && can_edit_nozzle()) {
+                write_diameter(section, from, to);
+            } else {
+                ToastManager::instance().show(ToastSeverity::ERROR,
+                                              lv_tr("Wait until the printer is idle and ready."));
+            }
+        },
+        opts);
+}
+
+void HardwareSettingsOverlay::write_diameter(const std::string& section, double from, double to) {
+    auto* api = get_moonraker_api();
+    saving_ = true;
+    refresh_nozzles();
+    const auto token = object_lifetime_.token();
+    const auto printer = printer_id_;
+    auto failed = [this, token](const std::string& reason) {
+        spdlog::warn("[Nozzle] Config edit failed: {}", reason);
+        token.defer([this] { finish_edit(false); });
+    };
+    nozzle_editor_.load_config_files(
+        *api,
+        [this, token, api, section, printer, from, to, failed](const auto& sections) {
+            const auto it = sections.find(section);
+            const bool valid =
+                it != sections.end() && nozzle::matches(it->second.section, section, from);
+            token.defer([this, token, api, section, printer, valid, to, failed] {
+                if (!valid || !is_visible() || !can_edit_nozzle() || api != get_moonraker_api() ||
+                    printer != Config::get_instance()->get_active_printer_id() ||
+                    section != selected_key_) {
+                    finish_edit(false);
+                    return;
+                }
+                nozzle_editor_.safe_edit_value(
+                    *api, section, "nozzle_diameter", fmt::format("{:g}", to),
+                    [this, token, api, printer, section, to] {
+                        token.defer([this, api, printer, section, to] {
+                            if (api != get_moonraker_api() ||
+                                printer != Config::get_instance()->get_active_printer_id() ||
+                                section != selected_key_) {
+                                finish_edit(false);
+                                return;
+                            }
+                            read_diameter(to);
+                        });
+                    },
+                    failed);
+            });
+        },
+        failed);
+}
+
+void HardwareSettingsOverlay::finish_edit(bool success) {
+    saving_ = false;
+    if (is_visible()) {
         refresh_nozzles();
     }
+    ToastManager::instance().show(success ? ToastSeverity::INFO : ToastSeverity::ERROR,
+                                  success
+                                      ? lv_tr("Nozzle diameter updated.")
+                                      : lv_tr("Could not verify the nozzle diameter in Klipper."));
 }
 
 void bind_hardware_health_row(lv_obj_t* overlay_root) {

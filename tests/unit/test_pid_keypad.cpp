@@ -6,10 +6,12 @@
 
 #include "../lvgl_ui_test_fixture.h"
 #include "../test_helpers/discovery_of_objects.h"
+#include "../test_helpers/pid_calibration_panel_test_access.h"
 #include "app_globals.h"
 #include "moonraker_api.h"
 #include "moonraker_client_mock.h"
 #include "pid_heater_request.h"
+#include "print_start_phase.h"
 #include "printer_state.h"
 #include "temperature_sensor_manager.h"
 
@@ -82,7 +84,6 @@ class PidKeypadFixture : public LVGLUITestFixture {
             helix::test::discovery_of({"extruder", "heater_bed", "heater_generic dryer"}));
         state().network_state().set_printer_connection_state_internal(2, "Ready");
         state().set_klippy_state_sync(helix::KlippyState::READY);
-        lv_subject_set_int(state().print_state().get_print_active_subject(), 0);
         set_moonraker_api(&mock_api);
     }
     ~PidKeypadFixture() override {
@@ -187,15 +188,28 @@ TEST_CASE_METHOD(PidKeypadFixture,
 TEST_CASE_METHOD(PidKeypadFixture, "PID quick run rejects unsafe printer state and zero target",
                  "[pid-keypad]") {
     const helix::PidHeaterRequest request{"extruder", "extruder", 0, 300};
-    SECTION("zero") {
-        CHECK_FALSE(panel.start_keypad_calibration(request, 0, lv_screen_active()));
-    }
-    SECTION("above native maximum") {
-        CHECK_FALSE(panel.start_keypad_calibration(request, 301, lv_screen_active()));
+    SECTION("zero or above native maximum") {
+        const int target = GENERATE(0, 301);
+        CHECK_FALSE(panel.start_keypad_calibration(request, target, lv_screen_active()));
     }
     SECTION("printing or paused") {
-        lv_subject_set_int(state().print_state().get_print_active_subject(), 1);
+        state().update_from_status({{"print_stats", {{"state", GENERATE("printing", "paused")}}}});
+        settle();
+        REQUIRE(state().print_state().job_active());
         CHECK_FALSE(panel.start_keypad_calibration(request, 222, lv_screen_active()));
+    }
+    SECTION("preparing while the wire is still idle") {
+        auto& job = state().print_state();
+        job.set_print_start_state(helix::PrintStartPhase::HOMING, "", 0);
+        settle();
+        REQUIRE(lv_subject_get_int(job.get_print_active_subject()) == 0);
+        REQUIRE(job.job_active());
+        helix::ui::PIDCalibrationPanelTestAccess::start_clicked(panel);
+        CHECK_FALSE(panel.start_keypad_calibration(request, 222, lv_screen_active()));
+        CHECK_FALSE(sent("M106"));
+        CHECK_FALSE(sent("MPC_CALIBRATE"));
+        job.set_print_start_state(helix::PrintStartPhase::IDLE, "", 0);
+        settle();
     }
     SECTION("disconnected") {
         state().network_state().set_printer_connection_state_internal(0, "Offline");

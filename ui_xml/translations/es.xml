@@ -658,10 +658,12 @@
   <translation tag="Change Tool" es="Cambiar Herramienta"/>
   <translation tag="Change Tool While Paused" es="Cambiar Herramienta en Pausa"/>
   <translation tag="Change heater control?" es="¿Cambiar el control del calentador?"/>
+  <translation tag="Change nozzle diameter?" es="¿Cambiar el diámetro de la boquilla?"/>
   <translation tag="Change printer settings through Moonraker, including uploading, rewriting and deleting files in the printer&apos;s config folder." es="Cambia ajustes de la impresora a través de Moonraker, incluida la subida, reescritura y borrado de archivos en la carpeta de configuración de la impresora."/>
   <translation tag="Change tool" es="Cambiar herramienta"/>
   <translation tag="Changes apply immediately. Adjust during print for tuning." es="Los cambios se aplican inmediatamente. Ajuste durante la impresión para afinar."/>
   <translation tag="Changes are temporary and reset on printer reboot" es="Los cambios son temporales y se reinician al reiniciar la impresora"/>
+  <translation tag="Changes the selected extruder in Klipper. Requires a restart." es="Cambia el diámetro de la boquilla del extrusor seleccionado en Klipper. Requiere reinicio."/>
   <translation tag="Check AFC configuration" es="Compruebe la configuración de AFC"/>
   <translation tag="Check Again" es="Verificar de nuevo"/>
   <translation tag="Check Klipper console for details" es="Consulte la consola de Klipper para más detalles"/>
@@ -954,6 +956,7 @@
   <translation tag="Could not turn the heaters off" es="No se pudieron apagar los calentadores"/>
   <translation tag="Could not update filaments" es="No se pudieron actualizar los filamentos"/>
   <translation tag="Could not verify Spoolman status. Moonraker may still be restarting." es="No se pudo verificar el estado de Spoolman. Moonraker puede estar reiniciándose."/>
+  <translation tag="Could not verify the nozzle diameter in Klipper." es="No se pudo verificar el diámetro de la boquilla en Klipper."/>
   <translation tag="Couldn&apos;t assign the tool" es="No se pudo asignar la herramienta"/>
   <translation tag="Couldn&apos;t clear the printer&apos;s gate map" es="No se pudo borrar el mapa de gates de la impresora"/>
   <translation tag="Couldn&apos;t map filament: internal error" es="No se pudo mapear el filamento: error interno"/>
@@ -2567,10 +2570,10 @@
   <translation tag="Nozzle clean complete" es="Limpieza de boquilla completa"/>
   <translation tag="Nozzle clog detected" es="Se detectó una obstrucción en la boquilla"/>
   <translation tag="Nozzle diameter" es="Diámetro de la boquilla"/>
+  <translation tag="Nozzle diameter updated." es="Diámetro de la boquilla actualizado."/>
   <translation tag="Nozzle did not reach {}°C — {} canceled" es="La boquilla no alcanzó {}°C — se canceló {}"/>
   <translation tag="Nozzle interval" es="Intervalo de la boquilla"/>
   <translation tag="Nozzle min cannot exceed max" es="El mínimo de la boquilla no puede superar el máximo"/>
-  <translation tag="Nozzle selection is saved on this screen only. Klipper settings stay unchanged." es="La selección se guarda solo en esta pantalla. Los ajustes de Klipper no cambian."/>
   <translation tag="Nozzle target set to {}°C" es="Boquilla configurada a {}°C"/>
   <translation tag="Nozzle temp must be 100-%d°C" es="La temperatura de la boquilla debe ser 100-%d°C"/>
   <translation tag="Nozzle, bed, and chamber in one widget" es="Boquilla, cama y cámara en un widget"/>
@@ -3500,6 +3503,7 @@
   <translation tag="Set %s to %s" es="Asignar %s a %s"/>
   <translation tag="Set Active" es="Establecer activo"/>
   <translation tag="Set PIN" es="Establecer PIN"/>
+  <translation tag="Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?" es="¿Cambiar nozzle_diameter en [{}] de {} a {} mm y reiniciar Klipper?"/>
   <translation tag="Set and watch the bed temperature" es="Ajustar y controlar la temperatura de cama"/>
   <translation tag="Set and watch the chamber temperature" es="Ajustar y controlar la temperatura de cámara"/>
   <translation tag="Set and watch the nozzle temperature" es="Ajustar y controlar la temperatura de boquilla"/>
@@ -4434,6 +4438,7 @@
   <translation tag="Wait for the printer&apos;s tool mapping to refresh, then try again." es="Espera a que la impresora actualice la asignación de herramientas y vuelve a intentarlo."/>
   <translation tag="Wait for the running INDX operation to finish" es="Espere a que termine la operación INDX en curso"/>
   <translation tag="Wait until the print finishes" es="Espere a que termine la impresión"/>
+  <translation tag="Wait until the printer is idle and ready." es="Espera a que la impresora esté inactiva y lista."/>
   <translation tag="Waiting for %s to finish. One heater at a time." es="Esperando a que %s termine. Solo un calentador a la vez."/>
   <translation tag="Waiting for Moonraker..." es="Esperando a Moonraker..."/>
   <translation tag="Waiting for another box to finish." es="Esperando a que otra caja termine."/>

@@ -2707,7 +2707,12 @@ translations:
   Nozzle Temperatures: 'Temperaturas dos bicos'
   Nozzle Temps: Temps do bico
   Nozzle diameter: Diâmetro do bico
-  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: A seleção é salva apenas nesta tela. As configurações do Klipper permanecem inalteradas.
+  "Changes the selected extruder in Klipper. Requires a restart.": "Altera o diâmetro do bico da extrusora selecionada no Klipper. Requer reinicialização."
+  "Change nozzle diameter?": "Alterar o diâmetro do bico?"
+  "Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?": "Em [{}], alterar nozzle_diameter de {} para {} mm e reiniciar o Klipper?"
+  "Wait until the printer is idle and ready.": "Aguarde até que a impressora esteja ociosa e pronta."
+  "Could not verify the nozzle diameter in Klipper.": "Não foi possível verificar o diâmetro do bico no Klipper."
+  "Nozzle diameter updated.": "Diâmetro do bico atualizado."
   Nozzle clean complete: Limpeza do bico concluída
   Nozzle clog detected: Entupimento do bico detectado
   Nozzle did not reach {}°C — {} canceled: O bico não atingiu {}°C — {} cancelado

@@ -2681,7 +2681,12 @@ translations:
   Nozzle did not reach {}°C — {} canceled: Nozzle did not reach {}°C — {} canceled
   Nozzle interval: Nozzle interval
   Nozzle min cannot exceed max: Nozzle min cannot exceed max
-  Nozzle selection is saved on this screen only. Klipper settings stay unchanged.: Nozzle selection is saved on this screen only. Klipper settings stay unchanged.
+  "Changes the selected extruder in Klipper. Requires a restart.": "Changes the selected extruder in Klipper. Requires a restart."
+  "Change nozzle diameter?": "Change nozzle diameter?"
+  "Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?": "Set [{}] nozzle_diameter from {} to {} mm and restart Klipper?"
+  "Wait until the printer is idle and ready.": "Wait until the printer is idle and ready."
+  "Could not verify the nozzle diameter in Klipper.": "Could not verify the nozzle diameter in Klipper."
+  "Nozzle diameter updated.": "Nozzle diameter updated."
   Nozzle target set to {}°C: Nozzle target set to {}°C
   Nozzle temp must be 100-%d°C: Nozzle temp must be 100-%d°C
   Nozzle, bed, and chamber in one widget: Nozzle, bed, and chamber in one widget

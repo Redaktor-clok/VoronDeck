@@ -148,8 +148,15 @@ bool write_file_atomic(const std::string& path, std::string_view data, Durabilit
         f.reset();
         return fail_and_remove(tmp);
     }
-    if (durability == Durability::Fsync) {
-        (void)::fsync(::fileno(f.get()));
+    // Some virtual filesystems don't implement fsync. A delayed write error on
+    // a filesystem that supports it must leave the previous file in place.
+    if (durability == Durability::Fsync && ::fsync(::fileno(f.get())) != 0) {
+        const int error = errno;
+        if (error != EINVAL && error != ENOSYS && error != ENOTSUP) {
+            f.reset();
+            errno = error;
+            return fail_and_remove(tmp);
+        }
     }
     if (!close(f)) {
         return fail_and_remove(tmp);

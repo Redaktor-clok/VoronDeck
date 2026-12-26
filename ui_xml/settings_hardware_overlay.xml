@@ -15,8 +15,8 @@
                               label="Tool" icon="toolbox_outline" options="T0" callback="on_nozzle_tool_changed"/>
         <setting_dropdown_row name="row_nozzle_diameter"
                               label="Nozzle diameter" icon="nozzle"
-                              description="Nozzle selection is saved on this screen only. Klipper settings stay unchanged."
-                              dropdown_width="45%" options="Auto" callback="on_nozzle_diameter_changed"/>
+                              description="Changes the selected extruder in Klipper. Requires a restart."
+                              dropdown_width="45%" options="—" callback="on_nozzle_diameter_changed"/>
       </setting_group>
       <setting_group name="group_hardware">
         <!-- ================================================================== -->

@@ -33,6 +33,7 @@
 #include "bed_plate_context.h"
 #include "moonraker_api.h"
 #include "moonraker_client_mock.h"
+#include "print_start_phase.h"
 #include "printer_discovery.h"
 #include "printer_state.h"
 #include "settings_manager.h"
@@ -509,6 +510,82 @@ TEST_CASE_METHOD(MoveTabFixture, "motors off opens the shared confirm", "[motion
     REQUIRE(secondary != nullptr);
     click(secondary);
     CHECK(all_scripts().find("M84") == std::string::npos);
+}
+
+TEST_CASE_METHOD(MoveTabFixture, "jogs and a keypad opened earlier cannot interrupt a print",
+                 "[motion][move-tab][jog-gate]") {
+    auto& ps = get_printer_state();
+    auto& panel = get_global_motion_panel();
+    SECTION("host is preparing before Moonraker reports a print") {
+        ps.print_state().begin_preparing(helix::PrintJobRef{"part.gcode", "", ""});
+        ps.print_state().set_print_start_state(helix::PrintStartPhase::HOMING, "", 0);
+        drain();
+        REQUIRE(ps.print_state().get_print_lifecycle() == PrintState::Preparing);
+    }
+    SECTION("printing") {
+        ps.update_from_status({{"print_stats", {{"state", "printing"}}}});
+        drain();
+        REQUIRE(ps.print_state().get_print_lifecycle() == PrintState::Printing);
+        CHECK(lv_obj_has_state(panel_widget("z_up_small"), LV_STATE_DISABLED));
+        CHECK(lv_obj_has_state(panel_widget("jog_pad"), LV_STATE_DISABLED));
+    }
+    SECTION("paused but spools are on the bed") {
+        ps.update_from_status({{"print_stats", {{"state", "paused"}}}});
+        drain();
+        ps.print_state().set_spool_latch(true);
+    }
+    SECTION("navigation lost") {
+        lv_subject_set_int(ps.network_state().get_nav_buttons_enabled_subject(), 0);
+    }
+    client_.clear_gcode_script_history();
+    CHECK_FALSE(panel.handle_jog_button("z_up_small"));
+    drain();
+    CHECK_FALSE(panel.jog(helix::JogDirection::E, 1.0f));
+    drain();
+    panel.request_axis_target('y', 50.0);
+    drain();
+    INFO(all_scripts());
+    CHECK(client_.gcode_script_history().empty());
+    ps.print_state().set_spool_latch(false);
+    ps.print_state().retire_preparing(helix::PreparingExit::Cancelled);
+    ps.update_from_status({{"print_stats", {{"state", "standby"}}}});
+    drain();
+}
+
+TEST_CASE_METHOD(MoveTabFixture, "a paused jog can repeat but cannot flush after resume",
+                 "[motion][move-tab][jog-gate]") {
+    auto& ps = get_printer_state();
+    auto& panel = get_global_motion_panel();
+    ps.update_from_status({{"print_stats", {{"state", "paused"}}}});
+    drain();
+    REQUIRE(ps.print_state().get_print_lifecycle() == PrintState::Paused);
+    CHECK_FALSE(lv_obj_has_state(panel_widget("z_up_small"), LV_STATE_DISABLED));
+    CHECK_FALSE(lv_obj_has_state(panel_widget("jog_pad"), LV_STATE_DISABLED));
+    panel.request_axis_target('y', 50.0);
+    drain();
+    CHECK(all_scripts().find("Y50") != std::string::npos);
+
+    HoldingAPI delayed{client_, ps};
+    set_moonraker_api(&delayed);
+    auto& sent = delayed.holding_.held_relative;
+    REQUIRE(panel.jog(helix::JogDirection::E, 1.0f));
+    REQUIRE(panel.jog(helix::JogDirection::N, 2.0f));
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].dx == 1.0);
+    sent[0].on_success();
+    drain();
+    REQUIRE(sent.size() == 2);
+    CHECK(sent[1].dy == 2.0);
+    REQUIRE(panel.jog(helix::JogDirection::E, 3.0f));
+    ps.update_from_status({{"print_stats", {{"state", "printing"}}}});
+    drain();
+    sent[1].on_success();
+    drain();
+    CHECK(sent.size() == 2);
+    CHECK(delayed.holding_.held.empty());
+    set_moonraker_api(&api_);
+    ps.update_from_status({{"print_stats", {{"state", "standby"}}}});
+    drain();
 }
 
 TEST_CASE_METHOD(MoveTabFixture, "a print or disabled nav gates the move grid",

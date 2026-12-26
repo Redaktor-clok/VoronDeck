@@ -207,11 +207,18 @@ helix::JogLayoutFit helix::jog_layout_fit(MotionLayout layout, bool portrait, in
     return fit;
 }
 
-/// Bed-grid preset keys as they appear in motion_panel.xml user_data, in
-/// MotionPreset declaration order (rear row first, front row last).
-// ============================================================================
-// Constructor
-// ============================================================================
+// Manual moves are allowed during a pause, unlike presets and plate moves.
+static bool print_blocks_jog() {
+    auto& print = get_printer_state().print_state();
+    return print.spool_latch_active() ||
+           helix::print_blocks_filament_op(print.get_print_lifecycle(), false);
+}
+
+static bool user_jog_allowed() {
+    auto& ps = get_printer_state();
+    return lv_subject_get_int(ps.network_state().get_nav_buttons_enabled_subject()) != 0 &&
+           !print_blocks_jog() && !ps.is_external_blocking_operation_active();
+}
 
 MotionPanel::MotionPanel()
     : move_sender_(lifetime_, "MotionPanel",
@@ -227,13 +234,11 @@ MotionPanel::MotionPanel()
                         // every interval and raise one error toast per tick.
                         stop_hold_repeat();
                     },
-                    [this](const helix::JogCoalescer::CoalescedMove& move) {
-                        // A target is a plate, preset or coordinate move, held to the plate's
-                        // gate; a jog delta only needs the panel's.
+                    [](const helix::JogCoalescer::CoalescedMove& move) {
                         if (std::holds_alternative<helix::AxisTarget>(move)) {
                             return helix::plate_moves_allowed(get_printer_state());
                         }
-                        return moves_allowed();
+                        return user_jog_allowed();
                     }}),
       bed_gesture_(
           {[this](int x, int y) { return bed_target_at(bed_touch_area_, lv_point_t{x, y}); },
@@ -408,18 +413,11 @@ void MotionPanel::init_subjects() {
 }
 
 void MotionPanel::deinit_subjects() {
-    // NOTE: This method exists for API symmetry with init_subjects() and to support
-    // explicit cleanup if needed. However, it's NOT called in the destructor because
-    // SubjectManager handles cleanup via RAII. This is intentional - RAII is preferred.
     if (!subjects_initialized_) {
         return;
     }
-
     spdlog::debug("[{}] Deinitializing subjects", get_name());
-
-    // SubjectManager handles deinitialization of all registered subjects
     subjects_.deinit_all();
-
     subjects_initialized_ = false;
     spdlog::debug("[{}] Subjects deinitialized", get_name());
 }
@@ -779,9 +777,6 @@ void MotionPanel::setup_jog_pad() {
 // ============================================================================
 
 void MotionPanel::register_position_observers() {
-    // Subscribe to PrinterState position updates so UI reflects real printer position
-    // Using observer factory for type-safe lambda-based observers with RAII cleanup
-
     using helix::ui::observe;
 
     // Use gcode position (commanded) for X/Y display and jog calculations
@@ -939,9 +934,7 @@ void MotionPanel::register_position_observers() {
         },
         get_printer_state().get_subjects_lifetime());
 
-    // Dim/enable the jog pad to track connection + klippy readiness. The same
-    // subject greys the surrounding panel content via motion_panel.xml, but the
-    // custom-drawn jog pad has no XML binding, so drive it here.
+    // The custom-drawn pad has no XML binding.
     jog_ready_observer_ = observe<int>(
         get_printer_state().network_state().get_nav_buttons_enabled_subject(), this,
         [](MotionPanel* self, int) {
@@ -956,8 +949,16 @@ void MotionPanel::register_position_observers() {
         },
         get_printer_state().get_subjects_lifetime());
 
-    spdlog::debug("[{}] Position + kinematics + homing observers registered (observer factory)",
-                  get_name());
+    auto& ps = get_printer_state();
+    auto refresh_jog = [](MotionPanel* self, int) {
+        self->update_jog_pad_enabled();
+        self->update_z_button_blocked();
+    };
+    jog_print_observer_ = observe<int>(ps.print_state().get_print_lifecycle_subject(), this,
+                                       refresh_jog, ps.get_subjects_lifetime());
+    jog_spool_observer_ = observe<int>(ps.print_state().get_spool_latch_subject(), this,
+                                       refresh_jog, ps.get_subjects_lifetime());
+    spdlog::debug("[{}] Motion observers registered", get_name());
 }
 
 void MotionPanel::update_jog_pad_enabled() {
@@ -965,7 +966,7 @@ void MotionPanel::update_jog_pad_enabled() {
         return;
     bool ready = lv_subject_get_int(
                      get_printer_state().network_state().get_nav_buttons_enabled_subject()) != 0;
-    ui_jog_pad_set_enabled(jog_pad_, ready);
+    ui_jog_pad_set_enabled(jog_pad_, ready && !print_blocks_jog());
 }
 
 void MotionPanel::update_z_button_blocked() {
@@ -981,12 +982,12 @@ void MotionPanel::update_z_button_blocked() {
     const double up_dir = bed_moves_ ? -1.0 : 1.0;
     // A jog stops at the Z floor even where position_min reaches below it.
     const double z_min = std::max(static_cast<double>(bounds.z_min), helix::kZJogFloorMm);
-    lv_subject_set_int(
-        &motion_z_up_blocked_,
-        z_direction_blocked(z_homed, bounds.has_z, z, z_min, bounds.z_max, up_dir) ? 1 : 0);
-    lv_subject_set_int(
-        &motion_z_down_blocked_,
-        z_direction_blocked(z_homed, bounds.has_z, z, z_min, bounds.z_max, -up_dir) ? 1 : 0);
+    const auto blocked = [&](double dir) {
+        return print_blocks_jog() ||
+               z_direction_blocked(z_homed, bounds.has_z, z, z_min, bounds.z_max, dir);
+    };
+    lv_subject_set_int(&motion_z_up_blocked_, blocked(up_dir));
+    lv_subject_set_int(&motion_z_down_blocked_, blocked(-up_dir));
 }
 
 // Observer callbacks migrated to lambda-based observer factory pattern
@@ -1247,10 +1248,13 @@ void MotionPanel::warn_axis_limit(helix::Axis axis, float clamp_bound, bool at_m
 }
 
 bool MotionPanel::dispatch_jog(const helix::AxisMove& delta) {
-    return move_sender_.send_delta(get_moonraker_api(), delta, current_z_);
+    return user_jog_allowed() && move_sender_.send_delta(get_moonraker_api(), delta, current_z_);
 }
 
 bool MotionPanel::dispatch_target(const helix::AxisTarget& target) {
+    if (!user_jog_allowed()) {
+        return false;
+    }
     return move_sender_.send_target(get_moonraker_api(), target,
                                     helix::move_clamp_bounds(get_printer_state()), current_z_);
 }
@@ -1309,12 +1313,8 @@ helix::Axis axis_from_letter(char axis) {
 } // namespace
 
 void MotionPanel::open_axis_keypad(char axis) {
-    // Same gate as the jog controls: while the printer is not connected or
-    // klippy is not ready, a jog would be refused, so the keypad must not
-    // open either.
-    if (lv_subject_get_int(get_printer_state().network_state().get_nav_buttons_enabled_subject()) ==
-        0) {
-        spdlog::debug("[{}] Axis keypad refused: printer not ready", get_name());
+    if (!user_jog_allowed()) {
+        spdlog::debug("[{}] Axis keypad refused: manual motion blocked", get_name());
         return;
     }
 
