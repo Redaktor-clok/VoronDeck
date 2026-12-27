@@ -86,6 +86,11 @@ class AfcU1VirtualToolHelper : public AmsBackendAfc {
         return AmsErrorHelper::success();
     }
 
+    AmsError execute_gcode(const std::string& gcode, helix::SharedCallback<void()> on_complete,
+                           helix::SharedCallback<void(const MoonrakerError&)>, bool) override {
+        return execute_gcode(gcode, std::move(on_complete));
+    }
+
     AmsError execute_gcode(const std::string& gcode,
                            helix::SharedCallback<void()> on_complete) override {
         captured.push_back(gcode);
