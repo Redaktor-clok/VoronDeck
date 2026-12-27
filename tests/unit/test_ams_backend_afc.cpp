@@ -7673,20 +7673,20 @@ TEST_CASE("AFC dispatch resolves in the queue pass after the macro ack",
           "[ams][afc][dispatch][threading][1761]") {
     AfcLiveDispatchHelper h;
 
-    SECTION("a rejected macro releases the lane") {
-        h.printer.client.force_next_gcode_error(MoonrakerErrorType::JSON_RPC_ERROR, "refused",
-                                                "CHANGE_TOOL");
+    const auto fail_load = [&](MoonrakerErrorType type) {
+        h.printer.client.force_next_gcode_error(type, "failed", "CHANGE_TOOL");
         REQUIRE(h.load_filament(2).success());
-        helix::ui::UpdateQueueTestAccess::drain_all(helix::ui::UpdateQueue::instance());
+        for (int i = 0; i < 4; ++i) {
+            helix::ui::UpdateQueue::instance().drain();
+        }
+    };
+    SECTION("a rejected macro releases the lane") {
+        fail_load(MoonrakerErrorType::JSON_RPC_ERROR);
         CHECK(h.get_current_action() == AmsAction::IDLE);
-        return;
     }
     SECTION("an unanswered macro can still be running") {
-        h.printer.client.force_next_gcode_error(MoonrakerErrorType::TIMEOUT, "late", "CHANGE_TOOL");
-        REQUIRE(h.load_filament(2).success());
-        helix::ui::UpdateQueueTestAccess::drain_all(helix::ui::UpdateQueue::instance());
+        fail_load(MoonrakerErrorType::TIMEOUT);
         CHECK(h.get_current_action() == AmsAction::LOADING);
-        return;
     }
 
     SECTION("successful ack") {
