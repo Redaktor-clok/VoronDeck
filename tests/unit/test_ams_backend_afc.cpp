@@ -31,6 +31,7 @@
 #include "printer_discovery.h"
 #include "printer_state.h"
 #include "settings_manager.h"
+#include "test_helpers/afc_lane_feed.h"
 #include "test_helpers/afc_test_access.h"
 #include "test_helpers/backend_user_edit.h"
 #include "test_helpers/config_dir_guard.h"
@@ -348,11 +349,10 @@ class AmsBackendAfcTestHelper : public AmsBackendAfc {
 
     // SET_COLOR/SET_MATERIAL dispatch through the error-callback form so a
     // refused macro can cancel its echo guard. Capture it like the others.
-    AmsError execute_gcode(const std::string& gcode, helix::SharedCallback<void()>,
+    AmsError execute_gcode(const std::string& gcode, helix::SharedCallback<void()> on_complete,
                            helix::SharedCallback<void(const MoonrakerError&)> /*on_error*/,
                            bool /*silent*/ = true) override {
-        captured_gcodes.push_back(gcode);
-        return AmsErrorHelper::success();
+        return execute_gcode(gcode, std::move(on_complete));
     }
 
     // Override execute_gcode_notify to capture commands (avoids real API call)
@@ -4500,6 +4500,8 @@ TEST_CASE("AFC filament_loaded derived from stepper tool_loaded", "[ams][afc][st
     REQUIRE(info.filament_loaded);
     REQUIRE(info.current_slot == 3); // lane4 = slot index 3
     REQUIRE(info.get_slot_global(3)->status == SlotStatus::LOADED);
+    helix::test::feed_lane_data(helper, {{"lane4", {{"material", "ABS"}, {"color", "#112233"}}}});
+    CHECK(helper.get_system_info().filament_loaded);
 }
 
 TEST_CASE("AFC filament_loaded clears when tool_loaded goes false", "[ams][afc][status]") {
@@ -7526,6 +7528,10 @@ class AfcDispatchAckHelper : public AmsBackendAfc {
         pending_acks_.push_back(std::move(on_complete));
         return AmsErrorHelper::success();
     }
+    AmsError execute_gcode(const std::string& gcode, helix::SharedCallback<void()> on_complete,
+                           helix::SharedCallback<void(const MoonrakerError&)>, bool) override {
+        return execute_gcode(gcode, std::move(on_complete));
+    }
     bool toolhead_homed() const override {
         return homed;
     }
@@ -7667,10 +7673,28 @@ TEST_CASE("AFC dispatch resolves in the queue pass after the macro ack",
           "[ams][afc][dispatch][threading][1761]") {
     AfcLiveDispatchHelper h;
 
-    REQUIRE(h.load_filament(2).success());
-    REQUIRE(h.get_current_action() == AmsAction::LOADING);
-    CHECK(helix::ui::UpdateQueueTestAccess::passes_until(
-              [&] { return h.get_current_action() == AmsAction::IDLE; }) == 1);
+    SECTION("a rejected macro releases the lane") {
+        h.printer.client.force_next_gcode_error(MoonrakerErrorType::JSON_RPC_ERROR, "refused",
+                                                "CHANGE_TOOL");
+        REQUIRE(h.load_filament(2).success());
+        helix::ui::UpdateQueueTestAccess::drain_all(helix::ui::UpdateQueue::instance());
+        CHECK(h.get_current_action() == AmsAction::IDLE);
+        return;
+    }
+    SECTION("an unanswered macro can still be running") {
+        h.printer.client.force_next_gcode_error(MoonrakerErrorType::TIMEOUT, "late", "CHANGE_TOOL");
+        REQUIRE(h.load_filament(2).success());
+        helix::ui::UpdateQueueTestAccess::drain_all(helix::ui::UpdateQueue::instance());
+        CHECK(h.get_current_action() == AmsAction::LOADING);
+        return;
+    }
+
+    SECTION("successful ack") {
+        REQUIRE(h.load_filament(2).success());
+        REQUIRE(h.get_current_action() == AmsAction::LOADING);
+        CHECK(helix::ui::UpdateQueueTestAccess::passes_until(
+                  [&] { return h.get_current_action() == AmsAction::IDLE; }) == 1);
+    }
 }
 
 TEST_CASE("AFC unload and tool change dispatch their own actions", "[ams][afc][dispatch][1183]") {

@@ -350,6 +350,11 @@ void AmsSlotSink::flush() {
     if (!info_opt.has_value()) {
         return;
     }
+    // Ownership can change after the last extrusion tick but before a pause.
+    if (info_opt->spoolman_id != 0 || backend->tracks_consumption_natively()) {
+        active_ = false;
+        return;
+    }
     // Weight-only flush (see apply_delta) — identity must not be re-asserted.
     backend->update_slot_weight(slot_index_, info_opt->remaining_weight_g, info_opt->total_weight_g,
                                 /*persist=*/true);

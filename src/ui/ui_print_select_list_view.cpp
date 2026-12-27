@@ -316,8 +316,11 @@ void PrintSelectListView::populate(const std::vector<PrintFileData>& file_list,
     visible_start_ = -1;
     visible_end_ = -1;
 
-    // Invalidate pool indices so rows reconfigure for the new file list
-    std::fill(list_pool_indices_.begin(), list_pool_indices_.end(), static_cast<ssize_t>(-1));
+    // Refresh content without moving a held row to a different index mid-press.
+    total_items_ = -1;
+    if (!preserve_scroll) {
+        std::fill(list_pool_indices_.begin(), list_pool_indices_.end(), static_cast<ssize_t>(-1));
+    }
 
     // Update visible rows (this also updates spacer heights)
     update_visible(file_list);

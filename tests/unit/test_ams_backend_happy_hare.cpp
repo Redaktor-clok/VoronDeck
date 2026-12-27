@@ -3733,7 +3733,19 @@ TEST_CASE("Happy Hare machine-motion actions are refused while a print holds the
         const AmsError refused = helper.execute_device_action("calibrate_bowden");
         CHECK(refused.result == AmsResult::WRONG_STATE);
         CHECK(refused.user_msg == "Printer is busy with a print");
+        CHECK(helper.execute_device_action("motors_toggle", false).result == AmsResult::WRONG_STATE);
         CHECK(helper.captured_gcodes.empty());
+        for (const char* id : {"test_grip", "servo_up", "servo_move", "servo_down"}) {
+            CAPTURE(id);
+            const auto result = helper.execute_device_action(id);
+            const bool paused = state == helix::PrintJobState::PAUSED;
+            CHECK(result.success() == paused);
+            CHECK(helper.captured_gcodes.size() == (paused ? 1 : 0));
+            helper.clear_captured_gcodes();
+        }
+        REQUIRE(helper.execute_device_action("servo_buzz").success());
+        CHECK(helper.has_gcode("MMU_SERVO"));
+        helper.clear_captured_gcodes();
         // An action that leaves the printer still is not the gate's business.
         CHECK(helper.execute_device_action("led_mode", std::any(std::string("off"))).success());
         helper.clear_captured_gcodes();
@@ -5266,6 +5278,12 @@ TEST_CASE_METHOD(HappyHareQueryFixture,
     CHECK_FALSE(helper.get_gate_sensor(8)->pre_gate_triggered);
     CHECK(helper.get_tool_mapping() == std::vector<int>{9, 8, 7, 6, 5, 4, 3, 2, 1, 0});
     CHECK(helper.get_slot_info(0).mapped_tool == 9);
+    feed_params(helper, {{"mmu", {{"gate", 1}}}});
+    CHECK(helper.get_system_info().units[0].hub_sensor_triggered);
+    CHECK_FALSE(helper.get_system_info().units[1].hub_sensor_triggered);
+    feed_params(helper, {{"mmu", {{"gate", -2}}}});
+    CHECK_FALSE(helper.get_system_info().units[0].hub_sensor_triggered);
+    CHECK_FALSE(helper.get_system_info().units[1].hub_sensor_triggered);
 }
 
 TEST_CASE_METHOD(HappyHareQueryFixture,
@@ -5819,6 +5837,12 @@ TEST_CASE_METHOD(HappyHareQueryFixture,
                   .start_drying_request(
                       {.temp_c = 50.0f, .duration_min = 60, .unit = 1, .gates = {7, 8}})
                   .success());
+        helper.fail_gcode = "MMU_HEATER STOP=1 UNIT=1 GATES=8";
+        REQUIRE(helper.stop_drying_gates(1, {8}).success());
+        helper.clear_captured_gcodes();
+        REQUIRE(helper.update_drying(55.0f, -1, -1, 1).success());
+        CHECK(helper.has_gcode("MMU_HEATER TEMP=55 UNIT=1 GATES=7,8"));
+        helper.fail_gcode.clear();
         REQUIRE(helper.stop_drying_gates(1, {8}).success());
         helper.clear_captured_gcodes();
         CHECK(helper.update_drying(55.0f, -1, -1, 1).success());

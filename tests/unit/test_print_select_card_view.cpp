@@ -268,6 +268,10 @@ TEST_CASE_METHOD(LVGLUITestFixture,
             ++expect;
         }
         CHECK(expect == std::min(60, w.last * dims.num_columns));
+        auto* held = lv_obj_get_child(container, 2);
+        const auto index = lv_obj_get_user_data(held);
+        view.populate(files, dims, true);
+        CHECK(lv_obj_get_user_data(held) == index);
     }
 
     view.cleanup();

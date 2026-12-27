@@ -1625,7 +1625,9 @@ AmsError AmsBackendToolChanger::dispatch_operation(std::string gcode, AmsAction 
             spdlog::warn("[AMS ToolChanger] Dispatch #{} rejected: {}", generation, err.message);
             abandon_dispatch(generation);
         },
-        timeout_ms, /*skip_homing=*/false, /*silent=*/true, /*caller_surfaces_errors=*/false);
+        timeout_ms, /*skip_homing=*/false, /*silent=*/true, /*caller_surfaces_errors=*/false,
+        // A failed G28 never dispatches the swap, even if its own reply timed out.
+        [this, generation](const MoonrakerError&) { abandon_dispatch(generation); });
 
     if (!result) {
         // The gcode never left: no IMoonrakerAPI, or the send was refused. No ack

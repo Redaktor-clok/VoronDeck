@@ -132,6 +132,10 @@ class AfcOptimisticBackend : public AmsBackendAfc {
         sent.push_back(gcode);
         return AmsErrorHelper::success();
     }
+    AmsError execute_gcode(const std::string& gcode, helix::SharedCallback<void()> on_complete,
+                           helix::SharedCallback<void(const MoonrakerError&)>, bool) override {
+        return execute_gcode(gcode, std::move(on_complete));
+    }
     bool toolhead_homed() const override {
         return true;
     }

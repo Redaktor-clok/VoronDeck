@@ -1084,6 +1084,21 @@ class LiveApiChanger : public AmsBackendToolChanger {
 
 } // namespace
 
+TEST_CASE_METHOD(BusyGuardFixture, "A homing timeout releases an unsent tool change",
+                 "[toolchanger][mount_feed]") {
+    LiveApiChanger tc(api.get(), &mock_client);
+    tc.homed = false;
+    tc.feed(json{{"toolchanger", {{"status", "ready"}, {"tool_number", 2}}}});
+    mock_client.force_next_gcode_error(MoonrakerErrorType::TIMEOUT, "timed out", "G28");
+    REQUIRE(tc.change_tool(1).success());
+    CHECK(tc.get_current_action() == AmsAction::SELECTING);
+    for (int i = 0; i < 4; ++i) {
+        helix::ui::UpdateQueue::instance().drain();
+    }
+    CHECK(mock_client.gcode_script_history() == std::vector<std::string>{"G28"});
+    CHECK(tc.get_current_action() == AmsAction::IDLE);
+}
+
 TEST_CASE_METHOD(BusyGuardFixture, "MedusaHC's run is answered even while the printer reads busy",
                  "[toolchanger][mount_feed][medusahc]") {
     // A swap leaves idle_timeout reading "Printing" for a while. A script made

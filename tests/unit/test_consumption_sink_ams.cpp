@@ -227,7 +227,12 @@ TEST_CASE_METHOD(AmsSlotSinkFixture,
     mock->sync_external_identity(0, info);
 
     float before = mock->get_slot_info(0).remaining_weight_g;
-    sink.apply_delta(1000.0f);
+    SECTION("next tick") {
+        sink.apply_delta(1000.0f);
+    }
+    SECTION("pause before the next tick") {
+        sink.flush();
+    }
     REQUIRE_FALSE(sink.is_trackable());
     REQUIRE(mock->get_slot_info(0).remaining_weight_g == before);
 }

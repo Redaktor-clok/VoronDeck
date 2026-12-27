@@ -1719,7 +1719,16 @@ AmsError AmsBackendAfc::dispatch_operation(std::string gcode, AmsAction action) 
     emit_event(EVENT_STATE_CHANGED);
 
     AmsError result = ensure_homed_then(
-        std::move(gcode), [this, generation]() { finalize_dispatch_after_macro(generation); });
+        std::move(gcode), [this, generation]() { finalize_dispatch_after_macro(generation); },
+        [this, generation](const MoonrakerError& error) {
+            // A timed-out macro may still be moving. Let the firmware report its end.
+            if (error.type != MoonrakerErrorType::TIMEOUT) {
+                abandon_dispatch(generation);
+            }
+        },
+        IMoonrakerAPI::kAmsOperationTimeoutMs, /*skip_homing=*/false, /*silent=*/true,
+        /*caller_surfaces_errors=*/false,
+        [this, generation](const MoonrakerError&) { abandon_dispatch(generation); });
 
     if (!result) {
         // The gcode never left: no IMoonrakerAPI, or the send was refused. No ack
@@ -3886,6 +3895,7 @@ void AmsBackendAfc::apply_lane_data(const std::vector<afc::LaneDataRecord>& reco
     // Track whether any lane has tool_loaded — used to update filament_loaded
     // after scanning all lanes. Without this, filament_loaded could stay stale
     // if no lane reports tool_loaded, leaving the Unload button stuck disabled.
+    bool any_status_stated = false;
     bool any_tool_loaded = false;
     int tool_loaded_slot = -1;
 
@@ -3916,6 +3926,7 @@ void AmsBackendAfc::apply_lane_data(const std::vector<afc::LaneDataRecord>& reco
         // Absent status keys mean unchanged: AFC's real lane_data records carry
         // none, and a default would clobber the status AFC_stepper derived.
         if (record->status) {
+            any_status_stated = true;
             slot.status = *record->status;
             if (slot.status == SlotStatus::LOADED) {
                 any_tool_loaded = true;
@@ -3973,9 +3984,10 @@ void AmsBackendAfc::apply_lane_data(const std::vector<afc::LaneDataRecord>& reco
         // can land after the first status snapshot and overwrite fresh with stale.
     }
 
-    // The AFC object may also derive this from current_lane, but lane data is
-    // the authoritative source for which specific slot is loaded.
-    system_info_.filament_loaded = any_tool_loaded;
+    // A late metadata-only reply cannot supersede the live stepper status.
+    if (any_status_stated && num_extruders_ <= 1) {
+        system_info_.filament_loaded = any_tool_loaded;
+    }
     // Only set current_slot as fallback when no authoritative value exists.
     // In tool changers, multiple lanes are loaded simultaneously, so the
     // first tool_loaded lane is not necessarily the active one.

@@ -62,6 +62,22 @@ TEST_CASE_METHOD(LVGLUITestFixture,
     view.populate(make_files("2h 20m"), false);
     process_lvgl(50);
     REQUIRE(visible_print_times(container) == "2h 20m;2h 20m;2h 20m;");
+
+    auto files = make_files("2h 20m");
+    files.resize(100, files.front());
+    view.populate(files, false);
+    lv_obj_update_layout(container);
+    for (int y : {60, 120, 180, 240}) {
+        lv_obj_scroll_to_y(container, y, LV_ANIM_OFF);
+        view.update_visible(files);
+        lv_obj_update_layout(container);
+    }
+    auto* held = lv_obj_get_child(container, 4);
+    REQUIRE(lv_obj_find_by_name(held, "row_print_time"));
+    const auto index = lv_obj_get_user_data(held);
+    files.back().print_time_str = "3h";
+    view.populate(files, true);
+    CHECK(lv_obj_get_user_data(held) == index);
 }
 
 TEST_CASE_METHOD(
