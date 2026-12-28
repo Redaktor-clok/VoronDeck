@@ -131,6 +131,11 @@ class SpoolmanSlotSaver {
      */
     static MissingFilamentFields missing_filament_fields(const SlotInfo& slot);
 
+    /// Commit the standalone editor's changes without mutating a shared filament.
+    static void save_spool_edits(IMoonrakerAPI& api, const SpoolInfo& original,
+                                 const SpoolInfo& edited, std::function<void()> saved,
+                                 std::function<void(const MoonrakerError&)> failed);
+
     /**
      * @brief Split spool edits into the two Spoolman PATCH bodies.
      *

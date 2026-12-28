@@ -180,7 +180,7 @@ struct PreheatRequest {
  * when that target is taken away, when it runs past kPreheatTimeout, when the
  * extruder it heats goes away, for a request made while no job held the
  * machine when a job takes it, and for a request made during a pause when the
- * pause ends. Heat it commanded for a preheat that ends unrun is put back the
+ * pause ends or Resume is sent. Unused preheat is put back the
  * way it found it, except while a print holds the machine, which then owns the
  * heater.
  */
@@ -339,6 +339,7 @@ class FilamentOpHeater {
     ObserverGuard temp_observer_;
     ObserverGuard target_observer_;
     ObserverGuard lifecycle_observer_;
+    ObserverGuard pending_action_observer_;
     ObserverGuard action_observer_;
     lv_timer_t* deadline_timer_ = nullptr;
 };

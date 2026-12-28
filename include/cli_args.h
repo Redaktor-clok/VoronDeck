@@ -65,6 +65,7 @@ struct CliArgs {
 
     // Moonraker override (for testing/development)
     std::string moonraker_url; // --moonraker: override config URL (e.g., ws://192.168.1.100:7125)
+    [[nodiscard]] std::string moonraker_http_base_url() const;
 
     // Headless one-shot: detect printer via Moonraker REST and print JSON verdict, then exit.
     bool detect_printer = false;

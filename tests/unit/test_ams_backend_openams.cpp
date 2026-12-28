@@ -998,6 +998,16 @@ TEST_CASE_METHOD(LVGLUITestFixture, "OpenAMS shows a spool link written to lane_
     helix::ui::UpdateQueue::instance().drain();
     CHECK(backend.get_slot_info(3).spoolman_id == 0);
 
+    // The loaded lane has advanced since its last checkpoint. A link on lane4
+    // must not replay that checkpoint, but an outside correction must still land.
+    backend.update_slot_weight(0, 500.0f, 1000.0f, true);
+    backend.update_slot_weight(0, 496.0f, 1000.0f, false);
+    const bool corrected = GENERATE(false, true);
+    if (corrected) {
+        mock_printer.client.mock_db_set("lane_data", "lane1",
+                                        json{{"lane", "0"}, {"remaining_weight_g", 420.0f}});
+    }
+
     // openams_spoolman links slot 3 (lane4) after the app is up, then says so.
     mock_printer.client.mock_db_set(
         "lane_data", "lane4",
@@ -1009,6 +1019,7 @@ TEST_CASE_METHOD(LVGLUITestFixture, "OpenAMS shows a spool link written to lane_
 
     const auto info = backend.get_slot_info(3);
     CHECK(info.spoolman_id == 41);
+    CHECK(backend.get_slot_info(0).remaining_weight_g == (corrected ? 420.0f : 496.0f));
     CHECK(info.color_rgb == 0x1F3A93);
     CHECK(info.material == "PETG");
 }

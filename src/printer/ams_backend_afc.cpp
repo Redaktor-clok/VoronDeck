@@ -5108,7 +5108,7 @@ void AmsBackendAfc::write_lane_locked(int slot_index, SlotInfo& slot, const Slot
     }
 }
 
-AmsError AmsBackendAfc::apply_user_edit(int slot_index, const SlotInfo& info,
+AmsError AmsBackendAfc::apply_user_edit(int slot_index, const SlotInfo& requested,
                                         const helix::ams::Observation& declared) {
     // Set when the material could not be expressed as a G-code parameter. Reported
     // after every other write has gone out, so a name AFC cannot store costs the user
@@ -5124,8 +5124,15 @@ AmsError AmsBackendAfc::apply_user_edit(int slot_index, const SlotInfo& info,
                                                 system_info_.total_slots - 1);
         }
 
-        // Capture old spoolman_id before updating for clear detection
+        // SET_WEIGHT rounds even unchanged readings. Only restate the meter
+        // on explicit edits or after a SET_SPOOL_ID that rewrites the lane.
+        SlotInfo info = requested;
         const int old_spoolman_id = entry->info.spoolman_id;
+        const bool keep_meter = old_spoolman_id == 0 && info.spoolman_id == 0 &&
+                                info.remaining_weight_g >= 0 && !declared.remaining_weight_g;
+        if (keep_meter) {
+            info.remaining_weight_g = entry->info.remaining_weight_g;
+        }
         const int old_mapped_tool = entry->info.mapped_tool;
         write_lane_locked(slot_index, entry->info, info);
 
@@ -5265,8 +5272,7 @@ AmsError AmsBackendAfc::apply_user_edit(int slot_index, const SlotInfo& info,
                 rejected_material = info.material;
             }
 
-            // Weight (if valid)
-            if (info.remaining_weight_g > 0) {
+            if (!keep_meter && info.remaining_weight_g > 0) {
                 execute_gcode(set_weight_command(lane_name, info.remaining_weight_g));
             }
 

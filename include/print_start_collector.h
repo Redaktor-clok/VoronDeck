@@ -13,6 +13,7 @@
 #include "print_start_position_classifier.h"
 #include "print_start_profile.h"
 #include "print_start_purge_shape.h"
+#include "printer_detector.h"
 #include "printer_state.h"
 #include "simulated_clock.h"
 #include "start_block_steps.h"
@@ -1009,6 +1010,7 @@ class PrintStartCollector : public std::enable_shared_from_this<PrintStartCollec
     /// start() (main thread) because probe lines arrive on the WS thread.
     /// Guarded by state_mutex_.
     std::vector<helix::LevelingProbePoint> leveling_points_;
+    std::optional<helix::ProbeXYOffset> probe_xy_offset_; ///< Captured with leveling_points_.
     /// Toolhead descents at leveling points; guarded by state_mutex_.
     helix::LevelingDescentTracker leveling_descents_;
     /// Stationary-purge stretch fed by check_purge_shape(); guarded by state_mutex_.

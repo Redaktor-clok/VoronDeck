@@ -111,6 +111,7 @@ class WifiBackendNetworkManager : public WifiBackend {
     std::condition_variable status_cv_;
     std::atomic<bool> status_running_{false};
     std::atomic<bool> status_refresh_requested_{false};
+    bool list_supports_rescan_{true};         // Only the status thread probes this nmcli option.
     ConnectionStatus cached_status_{};        // Protected by status_mutex_
     std::atomic<bool> prev_connected_{false}; // Track transitions for event firing
 
@@ -152,7 +153,7 @@ class WifiBackendNetworkManager : public WifiBackend {
      * @param args Arguments to pass after "nmcli"
      * @return stdout output, or empty string on failure
      */
-    std::string exec_nmcli(const std::string& args);
+    std::string exec_nmcli(const std::string& args, int* status = nullptr);
 
     /**
      * @brief Execute an nmcli command capturing stdout, stderr, and exit code
@@ -249,10 +250,6 @@ class WifiBackendNetworkManager : public WifiBackend {
     // Honours connect_active_ for cancellation.
     ConnectAttempt try_nmcli_connect(const std::string& ssid, const std::string& password,
                                      bool is_hidden);
-
-    // Delete a saved connection profile by id. Best-effort, fork/exec to avoid
-    // shell injection with caller-supplied SSIDs. Returns true if nmcli exited 0.
-    bool delete_connection_profile(const std::string& profile_id);
 
     /**
      * @brief Ask NetworkManager whether the WiFi radio is on

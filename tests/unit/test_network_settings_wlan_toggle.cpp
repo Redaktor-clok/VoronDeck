@@ -14,8 +14,10 @@
 #include "../test_helpers/network_settings_overlay_test_access.h"
 #include "../test_helpers/scoped_runtime_config.h"
 #include "../test_helpers/wifi_manager_test_access.h"
+#include "config.h"
 #include "http_executor.h"
 #include "lvgl/src/misc/lv_event_private.h"
+#include "system_settings_manager.h"
 #include "wifi_backend_mock.h"
 #include "wifi_manager.h"
 
@@ -183,6 +185,34 @@ TEST_CASE_METHOD(WlanToggleFixture,
 
     overlay.cleanup();
     helix::ui::UpdateQueue::instance().drain();
+}
+
+TEST_CASE_METHOD(WlanToggleFixture,
+                 "A WiFi switch-on without a running backend preserves both startup settings",
+                 "[network_settings][wlan_toggle]") {
+    NetworkSettingsOverlay overlay;
+    lv_obj_t* sw = lv_obj_find_by_name(open_overlay(overlay), "wlan_toggle");
+    REQUIRE(sw != nullptr);
+    auto& settings = helix::SystemSettingsManager::instance();
+    settings.init_subjects();
+    auto* config = helix::Config::get_instance();
+    const bool enabled = settings.get_wifi_enabled();
+    const bool expected = config->is_wifi_expected();
+    settings.set_wifi_enabled(true);
+    config->set_wifi_expected(true);
+    backend->stop();
+    backend->arm(/*fail=*/true);
+    backend->release();
+    tap(overlay, sw);
+    CHECK(drain_until([&] { return backend->entered() && !locked(sw); }));
+    CHECK_FALSE(lv_obj_has_state(sw, LV_STATE_CHECKED));
+    CHECK(settings.get_wifi_enabled());
+    CHECK(config->is_wifi_expected());
+    config->set_wifi_expected(expected);
+    settings.set_wifi_enabled(enabled);
+    overlay.cleanup();
+    helix::ui::UpdateQueue::instance().drain();
+    settings.deinit_subjects();
 }
 
 TEST_CASE_METHOD(WlanToggleFixture,

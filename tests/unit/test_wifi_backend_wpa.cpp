@@ -54,8 +54,9 @@ struct WpaFakeFixture {
     std::string dir;
     std::optional<helix_test::WpaFakeSupplicant> fake;
 
-    WpaFakeFixture() {
-        std::strcpy(dir_template, "/tmp/helix_wpa_fake_XXXXXX");
+    explicit WpaFakeFixture(bool p2p_parent = false) {
+        std::strcpy(dir_template,
+                    p2p_parent ? "/tmp/helix_p2p_XXXXXX" : "/tmp/helix_wpa_fake_XXXXXX");
         char* d = ::mkdtemp(dir_template);
         REQUIRE(d != nullptr);
         dir = d;
@@ -280,7 +281,8 @@ TEST_CASE("wpa REGDOM-CHANGE reaches the manager as REGDOM_CHANGE",
 // Vendor firmwares relocate the control interface (-O); the backend finds it
 // from the daemon's command line in the process table it was pointed at.
 TEST_CASE("wpa finds a relocated control directory from the daemon's -O", "[network][wpa]") {
-    WpaFakeFixture fx;
+    // A vendor folder containing "p2p" must not hide the wlan0 socket.
+    WpaFakeFixture fx(/*p2p_parent=*/true);
     fx.env_guard.reset(); // no HELIX_WPA_SOCKET_DIR: the -O path is the only route
     const std::string pid_dir = fx.dir + "/proc/4242";
     REQUIRE(std::filesystem::create_directories(pid_dir));

@@ -4,6 +4,7 @@
 
 #include "filament_database.h"
 #include "i_moonraker_api.h"
+#include "i_moonraker_client.h"
 #include "lane_translation.h"
 #include "spoolman_catalog_search.h"
 #include "spoolman_manager.h"
@@ -103,6 +104,75 @@ void SpoolmanSlotSaver::build_spool_patches(const SpoolInfo& original, const Spo
     if (edited.color_hex != original.color_hex) {
         filament_patch["color_hex"] = edited.color_hex;
     }
+}
+
+void SpoolmanSlotSaver::save_spool_edits(IMoonrakerAPI& api, const SpoolInfo& original,
+                                         const SpoolInfo& edited, std::function<void()> saved,
+                                         std::function<void(const MoonrakerError&)> failed) {
+    const int id = original.id;
+    const int source = original.filament_id;
+    nlohmann::json patch, color;
+    build_spool_patches(original, edited, patch, color);
+    auto done = [id, saved]() {
+        SpoolmanManager::invalidate_identity(id);
+        saved();
+    };
+    if (color.empty()) {
+        if (patch.empty()) {
+            saved();
+        } else {
+            api.spoolman().update_spoolman_spool(id, patch, done, failed);
+        }
+        return;
+    }
+    const auto hex = spoolman::normalize_color_hex(edited.color_hex);
+    if (hex.empty() || source <= 0 || id <= 0 || edited.id != id) {
+        failed(MoonrakerError::unknown("Invalid spool or color", "save_spool_edits"));
+        return;
+    }
+    // Read the full record. SpoolInfo omits fields such as the filament price and
+    // custom metadata. Keep all spool-level edits for a single final PATCH.
+    api.get_client().send_jsonrpc(
+        "server.spoolman.proxy",
+        {{"request_method", "GET"}, {"path", "/v1/spool/" + std::to_string(id)}},
+        [&api, id, source, hex, patch, done, failed](const nlohmann::json& reply) {
+            const nlohmann::json::json_pointer path("/result/filament");
+            if (!reply.contains(path) || !reply.at(path).is_object() ||
+                !reply.at(path).contains("id") || reply.at(path).at("id") != source) {
+                failed(MoonrakerError::unknown("Spool filament changed", "save_spool_edits"));
+                return;
+            }
+            auto copy = reply.at(path);
+            if (copy.contains("vendor") && copy["vendor"].is_object() &&
+                copy["vendor"].contains("id")) {
+                copy["vendor_id"] = copy["vendor"]["id"];
+            }
+            for (const char* key : {"id", "registered", "vendor", "external_id", "article_number",
+                                    "multi_color_hexes", "multi_color_direction"}) {
+                copy.erase(key);
+            }
+            for (auto it = copy.begin(); it != copy.end();) {
+                if (it->is_null()) {
+                    it = copy.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            copy["color_hex"] = hex;
+            api.spoolman().create_spoolman_filament(
+                copy,
+                [&api, id, source, patch, done, failed](const FilamentInfo& created) {
+                    if (created.id <= 0 || created.id == source) {
+                        failed(MoonrakerError::unknown("Missing new filament", "save_spool_edits"));
+                        return;
+                    }
+                    auto update = patch;
+                    update["filament_id"] = created.id;
+                    api.spoolman().update_spoolman_spool(id, update, done, failed);
+                },
+                failed);
+        },
+        failed);
 }
 
 std::string SpoolmanSlotSaver::color_to_hex(uint32_t rgb) {

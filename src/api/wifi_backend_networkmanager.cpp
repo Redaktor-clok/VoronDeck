@@ -26,9 +26,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <fcntl.h>
 #include <sstream>
-#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <unordered_map>
@@ -251,12 +249,15 @@ void WifiBackendNetworkManager::fire_event(const std::string& event_name, const 
 // System Prerequisites
 // ============================================================================
 
-std::string WifiBackendNetworkManager::exec_nmcli(const std::string& args) {
+std::string WifiBackendNetworkManager::exec_nmcli(const std::string& args, int* status) {
     std::string cmd = "nmcli " + args + " 2>/dev/null";
     spdlog::trace("[WifiBackend] NM: exec: {}", cmd);
 
     int exit_code = -1;
     std::string result = helix::run_capture(cmd, exit_code);
+    if (status) {
+        *status = exit_code;
+    }
 
     if (exit_code != 0) {
         spdlog::trace("[WifiBackend] NM: nmcli exited with code {}", exit_code);
@@ -772,33 +773,6 @@ WifiBackendNetworkManager::try_nmcli_connect(const std::string& ssid, const std:
     return result;
 }
 
-bool WifiBackendNetworkManager::delete_connection_profile(const std::string& profile_id) {
-    // SECURITY: fork/exec so profile_id (SSID-derived) can't be shell-interpreted.
-    pid_t pid = fork();
-    if (pid < 0) {
-        spdlog::warn("[WifiBackend] NM: delete profile fork failed: {}", strerror(errno));
-        return false;
-    }
-    if (pid == 0) {
-        // Suppress stdout/stderr — we only care about exit code
-        int devnull = open("/dev/null", O_WRONLY);
-        if (devnull >= 0) {
-            dup2(devnull, STDOUT_FILENO);
-            dup2(devnull, STDERR_FILENO);
-            close(devnull);
-        }
-        execlp("nmcli", "nmcli", "connection", "delete", "id", profile_id.c_str(), nullptr);
-        _exit(127);
-    }
-
-    int status = 0;
-    if (waitpid(pid, &status, 0) < 0) {
-        return false;
-    }
-    int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    return code == 0;
-}
-
 void WifiBackendNetworkManager::connect_thread_func(std::string ssid, std::string password,
                                                     bool is_hidden) {
     spdlog::debug("[WifiBackend] NM: Connect thread started for '{}'", helix::redact::ssid(ssid));
@@ -809,33 +783,14 @@ void WifiBackendNetworkManager::connect_thread_func(std::string ssid, std::strin
         return;
     }
 
-    // nmcli quirk: `device wifi connect <ssid> password <psk>` reuses any
-    // existing saved profile with the same SSID. If that profile is malformed
-    // (e.g. created earlier without security), the password write lands but
-    // key-mgmt stays empty and NM refuses with:
-    //   Error: 802-11-wireless-security.key-mgmt: property is missing.
-    // Self-heal once: delete the stale profile and retry.
-    auto looks_like_stale_profile = [](const std::string& err) {
-        return err.find("key-mgmt") != std::string::npos &&
-               err.find("property is missing") != std::string::npos;
-    };
-
-    if (attempt.exit_code != 0 && !attempt.timed_out &&
-        looks_like_stale_profile(attempt.stderr_out)) {
-        spdlog::warn("[WifiBackend] NM: '{}' has a stale/malformed saved profile "
-                     "(key-mgmt missing); deleting and retrying",
-                     helix::redact::ssid(ssid));
-        if (delete_connection_profile(ssid)) {
-            spdlog::info("[WifiBackend] NM: Deleted stale profile for '{}', retrying connect",
-                         helix::redact::ssid(ssid));
-            attempt = try_nmcli_connect(ssid, password, is_hidden);
-            if (!connect_active_) {
-                return;
-            }
-        } else {
-            spdlog::warn("[WifiBackend] NM: Could not delete stale profile for '{}' "
-                         "(nmcli connection delete failed)",
-                         helix::redact::ssid(ssid));
+    // A key-mgmt error can occur on a valid profile. Retry a typed key once,
+    // but never delete by SSID: an unrelated profile can have that name.
+    if (!password.empty() && attempt.exit_code != 0 && !attempt.timed_out &&
+        attempt.stderr_out.find("key-mgmt") != std::string::npos &&
+        attempt.stderr_out.find("property is missing") != std::string::npos) {
+        attempt = try_nmcli_connect(ssid, password, is_hidden);
+        if (!connect_active_) {
+            return;
         }
     }
 
@@ -1062,8 +1017,21 @@ std::optional<WifiBackend::ConnectionStatus> WifiBackendNetworkManager::poll_sta
     // or other non-SSID values. The wifi list gives the real broadcast SSID.
     if (status.connected) {
         // Get actual SSID and signal from the IN-USE network in wifi list
-        std::string wifi_info =
-            exec_nmcli("-t -f IN-USE,SSID,SIGNAL device wifi list ifname " + wifi_interface_);
+        const std::string list =
+            "-t -f IN-USE,SSID,SIGNAL device wifi list ifname " + wifi_interface_;
+        std::string wifi_info;
+        if (list_supports_rescan_) {
+            int code = -1;
+            wifi_info = exec_nmcli(list + " --rescan no", &code);
+            // Only a usage error indicates an old nmcli. An empty cache or a
+            // transient failure must never trigger a scan during a status poll.
+            if (code == 2) {
+                list_supports_rescan_ = false;
+            }
+        }
+        if (!list_supports_rescan_) {
+            wifi_info = exec_nmcli(list);
+        }
         if (!wifi_info.empty()) {
             std::istringstream wifi_stream(wifi_info);
             std::string wifi_line;

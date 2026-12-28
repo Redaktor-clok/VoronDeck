@@ -35,6 +35,7 @@
 #include "moonraker_api.h"
 #include "moonraker_client_mock.h"
 #include "post_op_cooldown_manager.h"
+#include "print_control_buttons.h"
 #include "printer_discovery.h"
 #include "printer_state.h"
 #include "safety_settings_manager.h"
@@ -235,6 +236,16 @@ class HeaterFixture : public LVGLTestFixture {
         helix::AmsState::instance().set_external_spool_info_in_memory(spool);
     }
 
+    void set_resuming(bool sent) {
+        get_printer_state().init_subjects(false);
+        auto& controls = helix::ui::PrintControlButtons::instance();
+        controls.init_subjects();
+        using helix::ui::PendingAction;
+        lv_subject_set_int(controls.pending_action_subject(),
+                           static_cast<int>(sent ? PendingAction::Resuming : PendingAction::None));
+        drain_all();
+    }
+
     void set_print_state(const char* wire) {
         state.update_from_status({{"print_stats", {{"state", wire}}}});
         drain_all();
@@ -381,20 +392,21 @@ TEST_CASE_METHOD(HeaterFixture, "The allow-cold-load setting skips the preheat",
 
 TEST_CASE_METHOD(HeaterFixture, "A runout reload during a pause with a hot nozzle does not wait",
                  "[filament][preheat][heater][runout]") {
-    // The paused print holds its own temperature; the reload runs at it, even
-    // for a spool whose material names a hotter one.
+    const bool resuming = GENERATE(false, true);
+    set_resuming(false);
     set_print_state("paused");
     set_spool("PETG");
     feed_nozzle(210, 210);
+    set_resuming(resuming);
     client.clear_gcode_script_history();
-
     helix::ui::FilamentRunoutHandler handler(api.get());
     helix::ui::FilamentRunoutHandlerTestAccess::dispatch_load(handler);
     helix::ui::UpdateQueue::instance().drain();
 
     CHECK_FALSE(heater->get().pending());
-    CHECK(sent("LOAD_FILAMENT"));
+    CHECK(sent("LOAD_FILAMENT") == !resuming);
     CHECK_FALSE(sent(kHeatGcode));
+    set_resuming(false);
 }
 
 TEST_CASE_METHOD(HeaterFixture, "The same reload while idle heats to the spool's material",
@@ -1408,8 +1420,8 @@ TEST_CASE_METHOD(HeaterFixture, "A refused request hears that it was not run",
 TEST_CASE_METHOD(HeaterFixture,
                  "A reload requested during a pause is abandoned when the print resumes",
                  "[filament][preheat][heater][print_guard][runout]") {
-    // The dialog stays open after Load, with Resume beside it. A load queued
-    // into a resumed print would run mid-print.
+    const bool still_paused = GENERATE(false, true);
+    set_resuming(false);
     set_print_state("paused");
     feed_nozzle(25, 0);
     helix::ui::FilamentRunoutHandler handler(api.get());
@@ -1427,11 +1439,13 @@ TEST_CASE_METHOD(HeaterFixture,
     REQUIRE(heater->get().pending());
     client.clear_gcode_script_history();
 
-    set_print_state("printing");
+    set_resuming(still_paused);
+    if (!still_paused) {
+        set_print_state("printing");
+    }
     CHECK_FALSE(heater->get().pending());
-    // The resumed print owns the heater: no TARGET=0 into a running print.
+    set_resuming(false); // A refused Resume must not revive the abandoned operation.
     CHECK_FALSE(sent(std::string(kHeatGcode) + "0"));
-
     feed_nozzle(220, 220);
     CHECK(count_starting("LOAD_FILAMENT") == 0);
     CHECK(count_starting("UNLOAD_FILAMENT") == 0);

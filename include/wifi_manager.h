@@ -337,6 +337,11 @@ class WiFiManager {
      */
     bool has_hardware();
 
+    /// An unavailable backend cannot establish the radio's actual state.
+    bool is_backend_running() const {
+        return backend_ && backend_->is_running();
+    }
+
     /**
      * @brief Check if WiFi is currently enabled
      *

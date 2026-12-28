@@ -763,6 +763,25 @@ TEST_CASE_METHOD(ProbeSensorTestFixture, "ProbeSensorManager - null fields in st
         REQUIRE(z_offset_subject() == -250);
     }
 
+    SECTION("Contact position uses the configured offset, then the live offset") {
+        json status;
+        auto& probe = status["probe"];
+        probe["last_probe_position"] = {1, 2, 0.5};
+        probe["last_z_result"] = nullptr;
+        mgr().update_from_status(status);
+        CHECK(z_state()->last_z_result == Catch::Approx(0.25f));
+        probe["z_offset"] = 1.0;
+        mgr().update_from_status(status);
+        CHECK(z_state()->last_z_result == Catch::Approx(1.5f));
+        probe["last_z_result"] = 0.2;
+        mgr().update_from_status(status);
+        CHECK(z_state()->last_z_result == Catch::Approx(0.2f));
+        probe["last_z_result"] = nullptr;
+        probe["last_probe_position"] = {1, 2};
+        mgr().update_from_status(status);
+        CHECK(z_state()->last_z_result == Catch::Approx(0.2f));
+    }
+
     SECTION("Null last_z_result does not overwrite existing value") {
         json status;
         status["probe"]["last_z_result"] = 0.5f;
@@ -808,8 +827,9 @@ TEST_CASE_METHOD(ProbeSensorTestFixture, "ProbeSensorManager - extra_subscriptio
     const auto subs_of = [&](const std::vector<std::string>& objects) {
         return mgr().extra_subscriptions(discovery_of(objects));
     };
-    const json full = json::array({"last_query", "last_z_result", "z_offset"});
-    const json no_query = json::array({"last_z_result", "z_offset"});
+    const json full =
+        json::array({"last_query", "last_probe_position", "last_z_result", "z_offset"});
+    const json no_query = json::array({"last_probe_position", "last_z_result", "z_offset"});
 
     CHECK(subs_of({"bltouch"}) == json{{"bltouch", full}});
     CHECK(subs_of({"beacon"}) == json{{"beacon", no_query}});

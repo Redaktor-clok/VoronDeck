@@ -36,7 +36,8 @@ bool publishes_last_query(ProbeSensorType type) {
 
 /// The status fields a probe is subscribed to; last_query first, for the types
 /// that publish it.
-constexpr const char* kProbeStatusFields[] = {"last_query", "last_z_result", "z_offset"};
+constexpr const char* kProbeStatusFields[] = {"last_query", "last_probe_position", "last_z_result",
+                                              "z_offset"};
 
 // One physical probe can register several objects: Klipper's probe modules,
 // Beacon and Cartographer all also register the generic probe object. Keep the
@@ -303,13 +304,18 @@ bool ProbeSensorManager::parse_status(const nlohmann::json& status) {
         // z_offset survives on mainline, where no probe module publishes it.
         // The Creality K1/K2 and QIDI forks do, and K1's Z_OFFSET_APPLY_PROBE
         // changes it live.
-        const auto z = sensor->find("last_z_result");
-        if (z != sensor->end() && z->is_number()) {
-            state.last_z_result = z->get<float>();
-        }
         const auto offset = sensor->find("z_offset");
         if (offset != sensor->end() && offset->is_number()) {
             state.z_offset = offset->get<float>();
+        }
+        const auto z = sensor->find("last_z_result");
+        if (z != sensor->end() && z->is_number()) {
+            state.last_z_result = z->get<float>();
+        } else if (const auto pos = sensor->find("last_probe_position");
+                   pos != sensor->end() && pos->is_array() && pos->size() >= 3 &&
+                   (*pos)[2].is_number()) {
+            // Mainline's contact Z has z_offset removed. Beacon may report XY alone.
+            state.last_z_result = (*pos)[2].get<float>() + state.z_offset;
         }
         // Klipper publishes a bool, Cartographer an int.
         const auto query = sensor->find("last_query");

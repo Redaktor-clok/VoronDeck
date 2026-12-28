@@ -47,6 +47,7 @@ class TestableNMBackend : public WifiBackendNetworkManager {
     using WifiBackendNetworkManager::connect_argv;
     using WifiBackendNetworkManager::is_polkit_permission_error;
     using WifiBackendNetworkManager::parse_scan_output;
+    using WifiBackendNetworkManager::poll_status_now;
     using WifiBackendNetworkManager::split_nmcli_fields;
     using WifiBackendNetworkManager::validate_input;
 
@@ -201,8 +202,7 @@ exit 0
         std::filesystem::remove_all(dir, ec);
     }
 
-    /// First nmcli invocation fails with the stale-profile key-mgmt error, so
-    /// the backend's self-heal delete + retry path runs.
+    /// Simulate a key-mgmt failure without assuming the profile is malformed.
     void fail_first() {
         ::setenv("NMCLI_FAIL_FIRST", "1", 1);
     }
@@ -307,6 +307,7 @@ TEST_CASE("NM backend: hidden connect execs nmcli with 'hidden yes'",
     // callback: a failed wait unwinds locals in reverse order, and the
     // backend destructor joins a thread that can still fire CONNECTED.
     std::atomic<bool> connected{false};
+    std::atomic<bool> failed{false};
     TestableNMBackend backend;
     backend.force_running("wlan0");
     backend.register_event_callback("CONNECTED", [&](const std::string&) { connected = true; });
@@ -321,17 +322,59 @@ TEST_CASE("NM backend: hidden connect execs nmcli with 'hidden yes'",
         CHECK(fake.argv_lines() == expected);
     }
 
-    SECTION("stale-profile self-heal retry keeps the hidden flag") {
+    SECTION("a typed key retry preserves the profile and hidden flag") {
         fake.fail_first();
 
         REQUIRE(backend.connect_network("StealthNet", "pw12345", /*is_hidden=*/true).success());
         REQUIRE(helix_test::wait_until([&connected] { return connected.load(); }, 8000));
 
-        // The retry really ran: call 1 failed with the key-mgmt error, call 2
-        // deleted the stale profile, call 3 retried the connect.
-        REQUIRE(fake.call_count() == 3);
-        // The fake nmcli's argv file holds its LAST invocation: the retry.
+        // Only two connect commands. No intervening connection delete.
+        REQUIRE(fake.call_count() == 2);
         CHECK(fake.argv_lines() == expected);
+    }
+
+    SECTION("a saved key failure never deletes or replaces the profile") {
+        fake.fail_first();
+        backend.register_event_callback("DISCONNECTED", [&](const std::string&) { failed = true; });
+        REQUIRE(backend.connect_network("StealthNet", "", true).success());
+        REQUIRE(helix_test::wait_until([&] { return failed || connected; }, 8000));
+        backend.stop();
+        CHECK(failed.load());
+        CHECK(fake.call_count() == 1);
+    }
+}
+
+TEST_CASE("NM backend: only an unsupported option permits a plain wifi list",
+          "[network][nm][status]") {
+    FakeNmcliDir fake;
+    ScopedPathPrepend path(fake.dir);
+    TestableNMBackend backend;
+    backend.force_running("wlan0");
+    const int code = GENERATE(0, 1, 2);
+    std::ofstream(fake.dir + "/nmcli") << R"SH(#!/bin/sh
+case "$3" in
+    GENERAL) echo 'GENERAL.STATE:100 (connected)' ;;
+    IN-USE,SSID,SIGNAL)
+        if [ "$9" = "--rescan" ] && [ "${10}" = no ]; then
+            echo cache >> "$NMCLI_ARGV"
+            exit )SH" << code << R"SH(
+        fi
+        echo plain >> "$NMCLI_ARGV"
+        echo '*:Legacy:55' ;;
+esac
+)SH";
+    for (int i = 0; i < 2; ++i) {
+        auto status = backend.poll_status_now();
+        REQUIRE(status.has_value());
+        CHECK(status->connected);
+        if (code == 2) {
+            CHECK(status->ssid == "Legacy");
+        }
+    }
+    if (code == 2) {
+        CHECK(fake.argv_lines() == std::vector<std::string>{"cache", "plain", "plain"});
+    } else {
+        CHECK(fake.argv_lines() == std::vector<std::string>{"cache", "cache"});
     }
 }
 

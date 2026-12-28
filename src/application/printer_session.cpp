@@ -500,12 +500,7 @@ bool PrinterSession::connect_moonraker() {
 
     if (has_cli_url) {
         moonraker_url = m_host.args.moonraker_url;
-        std::string host_port = moonraker_url.substr(5);
-        auto ws_pos = host_port.find("/websocket");
-        if (ws_pos != std::string::npos) {
-            host_port = host_port.substr(0, ws_pos);
-        }
-        http_base_url = "http://" + host_port;
+        http_base_url = m_host.args.moonraker_http_base_url();
     } else {
         // With no saved host only the mock ignores the address; a real client gets the
         // local Moonraker.

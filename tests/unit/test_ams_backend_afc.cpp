@@ -1157,6 +1157,26 @@ struct AfcLockedLaneFixture : HelixTestFixture {
 
 } // namespace
 
+TEST_CASE_METHOD(AfcLockedLaneFixture, "AFC a color edit keeps the live meter unless weight moved",
+                 "[ams][afc][persistence]") {
+    helper.update_slot_weight(0, 500.0f, 1000.0f, false);
+    const SlotInfo opened = helper.get_slot_info(0);
+    helper.update_slot_weight(0, 496.675f, 1000.0f, false);
+    SlotInfo edit = opened;
+    edit.color_rgb = 0x112233;
+    const bool set_weight = GENERATE(false, true);
+    if (set_weight) {
+        edit.remaining_weight_g = 425.0f;
+    }
+    const auto declared = helix::ams::user_edit_observation(opened, edit);
+    REQUIRE(helper.apply_user_edit(0, edit, declared).success());
+    CHECK(helper.has_gcode("SET_COLOR LANE=lane1 COLOR=112233"));
+    CHECK(helper.has_gcode_starting_with("SET_WEIGHT") == set_weight);
+    const float expected = set_weight ? 425.0f : 496.675f;
+    CHECK(helper.get_slot_info(0).remaining_weight_g == expected);
+    CHECK(record().remaining_weight_g == expected);
+}
+
 TEST_CASE_METHOD(AfcLockedLaneFixture, "AFC weight persist writes the weight and no identity",
                  "[ams][afc][persistence][filament_slot_override][1652]") {
     // What the consumption meter's pause and completion flushes do.

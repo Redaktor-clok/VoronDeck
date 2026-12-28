@@ -445,8 +445,12 @@ lv_indev_t* DisplayBackendFbdev::create_input_pointer() {
     // This runs from create_input_pointer(), which DisplayManager calls after it
     // applies rotation, so the display is already at its final rotation.
     const int applied_rotation = display_rotation_degrees();
-    const helix::TouchRangeSource range_source =
-        helix::resolve_touch_range_source(env_range_override, stored_range, applied_rotation);
+    const auto uncalibrated = helix::uncalibrated_touch_range(
+        got_range && !env_range_override, abs_x.minimum, abs_x.maximum, abs_y.minimum,
+        abs_y.maximum, helix::env_truthy(swap_axes), transposed_guess, screen_width_,
+        screen_height_);
+    const helix::TouchRangeSource range_source = helix::resolve_touch_range_source(
+        env_range_override, stored_range, applied_rotation, uncalibrated);
     if (env_range_override) {
         spdlog::info("[Fbdev Backend] Touch range source: environment override{}",
                      stored_range.valid ? " (stored calibration range ignored)" : "");
@@ -461,7 +465,7 @@ lv_indev_t* DisplayBackendFbdev::create_input_pointer() {
                      stored_range.min_x, stored_range.max_x, stored_range.min_y, stored_range.max_y,
                      stored_range.swap_axes,
                      env_swap_override ? " (swap held by environment override)" : "");
-    } else if (stored_range.valid) {
+    } else if (stored_range.valid && applied_rotation != 0 && stored_range.capture_rotation != 0) {
         spdlog::warn("[Fbdev Backend] Ignoring stored touch range on a {}°-rotated display"
                      " - not stamped as solved unrotated (rotation={}), affine-only path applies",
                      applied_rotation, stored_range.capture_rotation);
@@ -472,7 +476,7 @@ lv_indev_t* DisplayBackendFbdev::create_input_pointer() {
     }
 
     // Load affine calibration from config (saved by calibration wizard)
-    calibration_ = helix::load_touch_calibration();
+    calibration_ = helix::load_touch_calibration(uncalibrated);
 
     // Post-#943-fix upgrade: a stored affine on a non-resistive panel whose ABS range
     // mismatches the display was computed in the wrong (unscaled) coordinate space —
@@ -554,6 +558,7 @@ lv_indev_t* DisplayBackendFbdev::create_input_pointer() {
         pipeline.declared_min_y = abs_y.minimum;
         pipeline.declared_max_y = abs_y.maximum;
         pipeline.stored = stored_range;
+        pipeline.uncalibrated = uncalibrated;
         // Mirrors the swap decision above: an environment variable that is present
         // at all holds the swap, even when it says 0.
         pipeline.swap_axes = env_swap_override ? helix::env_truthy(swap_axes)

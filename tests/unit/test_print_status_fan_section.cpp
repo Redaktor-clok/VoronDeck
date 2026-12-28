@@ -27,14 +27,17 @@ TEST_CASE_METHOD(HelixTestFixture, "classify_primary_fans picks first of each ty
                  "[fan_state][drift]") {
     PrinterFanState state;
     std::vector<FanInfo> fans;
-    fans.push_back({"fan", "Part", FanType::PART_COOLING, 50, true, std::nullopt});
+    const bool named = GENERATE(false, true);
+    const std::string part = named ? "fan_generic part" : "fan";
+    fans.push_back({part, "Part", FanType::PART_COOLING, named ? 0 : 50, true, std::nullopt});
     fans.push_back(
         {"heater_fan hotend_fan", "Hotend", FanType::HEATER_FAN, 80, false, std::nullopt});
-    fans.push_back({"fan_generic chamber", "Chamber", FanType::GENERIC_FAN, 0, true, std::nullopt});
+    fans.push_back({"fan_generic chamber", "Chamber", FanType::GENERIC_FAN, named ? 80 : 0, true,
+                    std::nullopt});
     PrinterFanStateTestAccess::set_fans(state, fans);
 
     auto picked = state.classify_primary_fans();
-    REQUIRE(picked.part == "fan");
+    REQUIRE(picked.part == part);
     REQUIRE(picked.hotend == "heater_fan hotend_fan");
     REQUIRE(picked.aux == "fan_generic chamber");
 }

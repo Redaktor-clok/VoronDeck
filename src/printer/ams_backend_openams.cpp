@@ -154,6 +154,19 @@ void AmsBackendOpenAms::apply_lane_records(
         {
             std::lock_guard<std::mutex> lock(mutex_);
             write_in_flight = own_write_echoes_.standing(slot_index);
+            // A link notification reloads every lane. An unchanged checkpoint
+            // of an unlinked spool predates the meter's unflushed consumption.
+            const auto prior = overrides_.find(slot_index);
+            const auto* live = system_info_.get_slot_global(slot_index);
+            if (sources.metered && live && live->spoolman_id == 0 &&
+                entry.record.spoolman_id == 0 && prior != overrides_.end() &&
+                prior->second.spoolman_id == 0 &&
+                prior->second.remaining_weight_g == entry.record.remaining_weight_g &&
+                prior->second.total_weight_g == entry.record.total_weight_g &&
+                (prior->second.updated_at == entry.record.updated_at ||
+                 helix::ams::wire_authored_by_helix(entry.wire))) {
+                sources.metered.reset();
+            }
         }
         helix::ams::file_lane_sources(lane, sources);
         helix::ams::file_outside_edit_if_newer(

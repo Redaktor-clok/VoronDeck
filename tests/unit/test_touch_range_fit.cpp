@@ -747,6 +747,7 @@ struct RangeFakeSink : ICalibrationSink {
         live.range.max_y = 799;
         live.range.capture_rotation = live_capture_rotation;
         live.source = live_source;
+        live.uncalibrated = {true, false, 0, 4095, 0, 4095, 0};
         return live;
     }
     bool apply_touch_range(bool swap, int min_x, int min_y, int max_x, int max_y,
@@ -782,6 +783,36 @@ void reset_stored_calibration_keys() {
 }
 
 } // namespace
+
+TEST_CASE("A mismatched display can retry touch calibration without losing the saved range",
+          "[touch][range-fit]") {
+    const auto device = uncalibrated_touch_range(true, 0, 479, 0, 799, false, false, 480, 800);
+    TouchRangeSettings stored{true, false, 0, 4095, 0, 4095, 0};
+    CHECK(resolve_touch_range_source(false, stored, 0, device) == TouchRangeSource::Declared);
+    CHECK(resolve_touch_range_source(true, stored, 0, device) == TouchRangeSource::Environment);
+    CHECK(resolve_touch_range_source(false, stored, 0, {}) == TouchRangeSource::Stored);
+    stored.swap_axes = true;
+    CHECK(resolve_touch_range_source(false, stored, 0, device) == TouchRangeSource::Declared);
+    stored.max_y = 479;
+    CHECK(resolve_touch_range_source(false, stored, 0, device) == TouchRangeSource::Stored);
+
+    RangeFakeSink sink;
+    sink.live_source = TouchRangeSource::Stored;
+    TouchCalibrationSession session;
+    session.begin_capture(sink);
+    sink.range_accepted = false;
+    session.leave_stored_range(sink);
+    CHECK_FALSE(session.left_stored_range());
+    sink.range_accepted = true;
+    session.leave_stored_range(sink);
+    CHECK(session.left_stored_range());
+    CHECK(sink.last_max_x == 4095);
+    session.revert_for_retry(sink);
+    CHECK(sink.last_max_y == 4095);
+    session.restore(sink);
+    CHECK(sink.last_max_x == 479);
+    CHECK(sink.last_max_y == 799);
+}
 
 TEST_CASE("commit_calibration_result: a solved range replaces the full affine",
           "[touch][touch-calibration][range-fit][commit]") {

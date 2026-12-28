@@ -1177,6 +1177,37 @@ TEST_CASE_METHOD(EditHomeFixture, "edit mode keeps the carousel swipeable with n
     CHECK(swipe_policy() == CarouselSwipe::Auto);
 }
 
+TEST_CASE_METHOD(EditHomeFixture, "A long press on a tile does not start a swipe",
+                 "[home][edit-swipe]") {
+    build_home();
+    helix::InputSettingsManager::instance().set_home_edit_mode_enabled(false);
+    auto* tile = widget_on(0, "temperature");
+    REQUIRE(lv_obj_has_flag(tile, helix::kPanelWidgetTileFlag));
+    auto c = center_of(tile);
+    indev.press(c.x, c.y);
+    indev.hold(indev.long_press_hold_ms());
+    indev.move(c.x - 42, c.y);
+    CHECK(lv_indev_get_scroll_obj(indev.indev()) != scroller());
+    indev.release(c.x - 42, c.y);
+    settle();
+    CHECK(current_page() == 0);
+    helix::InputSettingsManager::instance().set_home_edit_mode_enabled(true);
+}
+
+TEST_CASE_METHOD(EditHomeFixture, "turning editing off hides the add-page tile and leaves it",
+                 "[edit-swipe][home][grid_edit]") {
+    build_home(1, 1);
+    settle_swipe_on(1);
+    auto& input = helix::InputSettingsManager::instance();
+    input.set_home_edit_mode_enabled(false);
+    panel().on_activate();
+    CHECK(current_page() == 0);
+    CHECK_FALSE(slot_in_reach());
+    input.set_home_edit_mode_enabled(true);
+    panel().on_activate();
+    CHECK(slot_in_reach());
+}
+
 TEST_CASE_METHOD(EditHomeFixture,
                  "a single-page home swipes to the next-page slot's +, in edit mode or out of it",
                  "[1638][edit-swipe][home][grid_edit]") {

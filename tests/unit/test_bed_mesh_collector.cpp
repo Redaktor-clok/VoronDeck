@@ -856,6 +856,22 @@ TEST_CASE("CC1 COSMOS mesh replay counts the 81 mesh points, not the standalone 
     CHECK(counter.points() == 81);
 }
 
+TEST_CASE("Klipper contact samples count distinct positions and discard a standalone touch",
+          "[bed_mesh_collector][dedupe]") {
+    helix::ProbePointCounter counter(1);
+    const std::string sample = "// probe: at -12.500,7.125 bed will contact at z=0.010000";
+    const auto xy = helix::parse_probe_position(sample);
+    REQUIRE(xy.has_value());
+    CHECK(xy->x == -12.5);
+    CHECK(xy->y == 7.125);
+    CHECK(counter.feed(sample) == 1);
+    CHECK(counter.feed(sample) == 1);
+    CHECK(counter.feed("// probe: at 12.500,7.125 bed will contact at z=0.2") == 2);
+    CHECK_FALSE(counter.feed("// Result: at 12.500,7.125 estimate contact at z=0.2").has_value());
+    CHECK(counter.points() == 1);
+    CHECK(counter.sample_lines() == 2);
+}
+
 TEST_CASE("A standalone probe at a new position is discarded when its Result arrives",
           "[bed_mesh_collector][dedupe][cc1]") {
     helix::ProbePointCounter counter(1);

@@ -424,11 +424,13 @@ static std::vector<std::string> wpa_socket_dirs() {
     return dirs;
 }
 
-/// Return the wpa_supplicant control-socket directory actually in use — the
-/// first entry of wpa_socket_dirs() that exists and contains at least one
-/// non-p2p control socket. Mirrors init_wpa()'s own socket search exactly (same
-/// order, same is_socket + "p2p" filter) so resolve_and_store_interface()
-/// probes candidates from the same directory init_wpa() just connected into.
+// Only the socket name identifies a P2P endpoint. Its directory is configurable.
+static bool is_interface_ctrl_socket(const fs::path& path) {
+    std::error_code ec;
+    return fs::is_socket(path, ec) && path.filename().string().find("p2p") == std::string::npos;
+}
+
+/// Use the same candidate order and filtering as init_wpa().
 static std::string resolve_wpa_ctrl_directory() {
     for (const auto& base_path : wpa_socket_dirs()) {
         std::error_code ec;
@@ -438,8 +440,7 @@ static std::string resolve_wpa_ctrl_directory() {
         for (const auto& entry : fs::directory_iterator(base_path, ec)) {
             if (ec)
                 break;
-            if (fs::is_socket(entry.path()) &&
-                entry.path().string().find("p2p") == std::string::npos) {
+            if (is_interface_ctrl_socket(entry.path())) {
                 return base_path;
             }
         }
@@ -711,24 +712,17 @@ WiFiError WifiBackendWpaSupplicant::check_system_prerequisites() {
                     spdlog::debug("[WifiBackend] Cannot iterate {}: {}", base_path, ec.message());
                     break;
                 }
-                if (fs::is_socket(entry.path())) {
+                if (is_interface_ctrl_socket(entry.path())) {
                     std::string socket_path = entry.path().string();
-
-                    // Skip P2P sockets
-                    if (socket_path.find("p2p") == std::string::npos) {
-                        socket_found = true;
-                        spdlog::debug("[WifiBackend] Found wpa_supplicant socket: {}", socket_path);
-
-                        // Check permissions for this socket
-                        WiFiError perm_result = check_socket_permissions(socket_path);
-                        if (perm_result.success()) {
-                            accessible_socket = socket_path;
-                            break;
-                        } else {
-                            LOG_WARN_INTERNAL("Socket {} permission check failed: {}", socket_path,
-                                              perm_result.technical_msg);
-                        }
+                    socket_found = true;
+                    spdlog::debug("[WifiBackend] Found wpa_supplicant socket: {}", socket_path);
+                    WiFiError perm_result = check_socket_permissions(socket_path);
+                    if (perm_result.success()) {
+                        accessible_socket = socket_path;
+                        break;
                     }
+                    LOG_WARN_INTERNAL("Socket {} permission check failed: {}", socket_path,
+                                      perm_result.technical_msg);
                 }
             }
             if (ec && !socket_found) {
@@ -931,16 +925,11 @@ void WifiBackendWpaSupplicant::init_wpa() {
                 spdlog::debug("[WifiBackend] Cannot iterate {}: {}", base_path, ec.message());
                 break;
             }
-            if (fs::is_socket(entry.path())) {
-                std::string socket_path = entry.path().string();
-
-                // Filter out P2P sockets (e.g., p2p-dev-wlan0)
-                if (socket_path.find("p2p") == std::string::npos) {
-                    wpa_socket = socket_path;
-                    socket_found = true;
-                    spdlog::debug("[WifiBackend] Found wpa_supplicant socket: {}", wpa_socket);
-                    break;
-                }
+            if (is_interface_ctrl_socket(entry.path())) {
+                wpa_socket = entry.path().string();
+                socket_found = true;
+                spdlog::debug("[WifiBackend] Found wpa_supplicant socket: {}", wpa_socket);
+                break;
             }
         }
     }

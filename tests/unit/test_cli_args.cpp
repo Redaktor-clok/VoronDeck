@@ -296,6 +296,29 @@ bool parse(std::vector<const char*> argv, CliArgs& args) {
 
 } // namespace
 
+TEST_CASE("Moonraker overrides keep REST and WebSocket on the same origin and proxy path",
+          "[cli_args][moonraker]") {
+    ScopedRuntimeConfig scoped_config;
+    CliArgs args;
+    REQUIRE(parse({"helix-screen", "--moonraker", "127.0.0.1:7125"}, args));
+    CHECK(args.moonraker_url == "ws://127.0.0.1:7125/websocket");
+    CHECK(args.moonraker_http_base_url() == "http://127.0.0.1:7125");
+    REQUIRE(parse({"helix-screen", "--moonraker=wss://demo.test:443/websocket"}, args));
+    CHECK(args.moonraker_http_base_url() == "https://demo.test:443");
+    REQUIRE(parse({"helix-screen", "--moonraker", "WSS://[::1]:8443/Printer/?id=4"}, args));
+    CHECK(args.moonraker_url == "wss://[::1]:8443/Printer/websocket?id=4");
+    CHECK(args.moonraker_http_base_url() == "https://[::1]:8443/Printer");
+    REQUIRE(parse({"helix-screen", "--moonraker=ws://x/"}, args));
+    CHECK(args.moonraker_url == "ws://x/websocket");
+    CHECK(args.moonraker_http_base_url() == "http://x");
+    REQUIRE(parse({"helix-screen", "--moonraker=ws://websocket"}, args));
+    CHECK(args.moonraker_url == "ws://websocket/websocket");
+    CHECK(args.moonraker_http_base_url() == "http://websocket");
+    CHECK_FALSE(parse({"helix-screen", "--moonraker=wss:///websocket"}, args));
+    CHECK_FALSE(parse({"helix-screen", "--moonraker=wss://[::1]:65536"}, args));
+    CHECK_FALSE(parse({"helix-screen", "--moonraker=ftp://demo.test"}, args));
+}
+
 TEST_CASE("parse_cli_args: --test implies --skip-wizard", "[cli_args][wizard]") {
     TestModeGuard guard;
     CliArgs args;

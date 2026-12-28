@@ -17,6 +17,7 @@
 #include "observer_factory.h"
 #include "panel_widget_manager.h"
 #include "post_op_cooldown_manager.h"
+#include "print_control_buttons.h"
 #include "print_lifecycle_state.h"
 #include "printer_state.h"
 #include "safety_settings_manager.h"
@@ -108,6 +109,13 @@ bool works_the_melt_zone(FilamentHeatOp op) {
 
 constexpr uint32_t kDeadlineCheckMs = 1000;
 
+// Klipper can still report Paused while a new filament command would queue behind RESUME.
+bool resume_pending() {
+    auto* action = PrintControlButtons::instance().pending_action_subject();
+    return action->type == LV_SUBJECT_TYPE_INT &&
+           lv_subject_get_int(action) == static_cast<int>(PendingAction::Resuming);
+}
+
 } // namespace
 
 FilamentOpHeater::FilamentOpHeater(PrinterState& state, Clock clock)
@@ -121,6 +129,7 @@ FilamentOpHeater::~FilamentOpHeater() {
     temp_observer_.reset();
     target_observer_.reset();
     lifecycle_observer_.reset();
+    pending_action_observer_.reset();
     action_observer_.reset();
 }
 
@@ -221,6 +230,10 @@ std::chrono::seconds FilamentOpHeater::owed_window() const {
 }
 
 FilamentOpHeater::Outcome FilamentOpHeater::run_after_preheat(PreheatRequest req) {
+    if (state_.print_state().get_print_lifecycle() == PrintState::Paused && resume_pending()) {
+        NOTIFY_WARNING("{}", lv_tr("Preheat canceled"));
+        return Outcome::Cancelled;
+    }
     if (pending_) {
         const PreheatRequest& waiting = pending_->req;
         if (waiting.op == req.op && waiting.slot == req.slot && waiting.owner == req.owner) {
@@ -380,6 +393,14 @@ void FilamentOpHeater::start_heating(Pending p, int send_c, const std::string& m
         state_.print_state().get_print_lifecycle_subject(), this,
         [](FilamentOpHeater* self, int /*lifecycle*/) { self->on_lifecycle(); },
         state_.get_subjects_lifetime());
+    auto& controls = PrintControlButtons::instance();
+    if (pending_->paused_at_request &&
+        controls.pending_action_subject()->type == LV_SUBJECT_TYPE_INT) {
+        pending_action_observer_ = observe<int>(
+            controls.pending_action_subject(), this,
+            [](FilamentOpHeater* self, int /*action*/) { self->on_lifecycle(); },
+            controls.get_subjects_lifetime());
+    }
     cancel_deadline_timer();
     // TIMER_DTOR_OK: cancelled in the destructor through cancel_deadline_timer().
     deadline_timer_ = lv_timer_create(
@@ -415,6 +436,7 @@ void FilamentOpHeater::end_pending(PreheatPhase phase) {
     temp_observer_.reset();
     target_observer_.reset();
     lifecycle_observer_.reset();
+    pending_action_observer_.reset();
     cancel_deadline_timer();
     if (phase != PreheatPhase::Reached) {
         forget(ended.ticket);
@@ -499,7 +521,7 @@ bool FilamentOpHeater::lifecycle_lost() const {
     }
     // Asked for during a pause (a runout reload): the op belongs to that pause,
     // and once the print resumes or ends it would run into whatever comes next.
-    return pending_->paused_at_request && now != PrintState::Paused;
+    return pending_->paused_at_request && (now != PrintState::Paused || resume_pending());
 }
 
 void FilamentOpHeater::on_lifecycle() {

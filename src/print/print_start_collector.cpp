@@ -158,6 +158,7 @@ void PrintStartCollector::start() {
         run_generation_.fetch_add(1);
         reset_run_locked();
         leveling_points_ = state_.get_discovery().leveling_probe_points();
+        probe_xy_offset_ = state_.get_discovery().probe_xy_offset();
         start_macro_capable_ = state_.get_discovery().firmware_runs_start_macro_before_file();
         // Snapshot stale subject values so fallbacks only trigger on real changes
         baseline_layer_ =
@@ -1304,12 +1305,7 @@ void PrintStartCollector::on_gcode_response(const json& msg) {
         return;
     }
 
-    // Stock Klipper's bed_mesh.py emits "// Adapted probe count: (N,M)" once
-    // when adaptive meshing reduces the grid (slicer-passed MESH_MIN/MESH_MAX
-    // or ADAPTIVE=1). Fires before the first probe — perfect timing to
-    // populate the live denominator. NOT emitted by Snapmaker U1's firmware
-    // fork; they get an empty `mesh_probe_total_` and we show "(N)" without
-    // total via adaptive_meshing=true in the profile.
+    // Adaptive meshing reports the reduced grid before the first probe.
     if (auto adapt_total = helix::parse_adapted_probe_count(line)) {
         std::lock_guard<std::mutex> lock(state_mutex_);
         mesh_adapted_total_ = *adapt_total;
@@ -1335,19 +1331,21 @@ void PrintStartCollector::on_gcode_response(const json& msg) {
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
             in_mesh = (current_phase_ == PrintStartPhase::BED_MESH);
-            // QGL and Z_TILT also fire "probe at X,Y is z=Z" lines via Klipper's
-            // shared probe routine; a Voron 2.4 QGL touches 4 corner pads with
-            // `samples: 3`. Those must neither enter BED_MESH nor count
-            // against its probe total. With the configured leveling points
-            // known, a probe at one of them is leveling and anything else is
-            // mesh, whatever the current phase. Without them, every probe
-            // line while QGL/Z_TILT is current is taken as leveling.
+            // QGL and Z_TILT share the mesh probe routine. Identify their points by
+            // toolhead XY, falling back to the current phase without configured points.
             if (leveling_points_.empty()) {
                 in_leveling = (current_phase_ == PrintStartPhase::QGL ||
                                current_phase_ == PrintStartPhase::Z_TILT);
             } else if (is_before_mesh(current_phase_)) {
                 if (auto pos = helix::parse_probe_position(line)) {
                     leveling = helix::leveling_phase_at(leveling_points_, pos->x, pos->y);
+                    // Eddy taps at the nozzle already match. Other modern samples
+                    // report the probe tip, so undo the configured offset once.
+                    if (!leveling && pos->at_probe && probe_xy_offset_) {
+                        leveling =
+                            helix::leveling_phase_at(leveling_points_, pos->x - probe_xy_offset_->x,
+                                                     pos->y - probe_xy_offset_->y);
+                    }
                 }
             }
         }

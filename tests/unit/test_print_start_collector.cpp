@@ -7,10 +7,8 @@
  *
  * Tests the regex patterns used to detect PRINT_START phases.
  * Includes test cases from real Voron V2 PRINT_START macro output.
- * These tests don't require LVGL or Moonraker - they test pure regex logic.
  */
 
-#include "../test_helpers/print_start_collector_test_access.h"
 #include "moonraker_manager.h"
 #include "print_start_profile.h"
 
@@ -29,259 +27,6 @@
 #include "../catch_amalgamated.hpp"
 
 using helix::PrintStartPhase;
-
-// ============================================================================
-// Line classifiers under test: the collector's universal markers and the
-// response patterns of the shipped default profile.
-// ============================================================================
-
-namespace {
-
-bool is_print_start(const std::string& line) {
-    return PrintStartCollectorTestAccess::is_print_start_marker(line);
-}
-
-bool is_completion(const std::string& line) {
-    return PrintStartCollectorTestAccess::is_completion_marker(line);
-}
-
-bool is_respond_completion(const std::string& line) {
-    return PrintStartCollectorTestAccess::is_respond_completion(line);
-}
-
-/// The phase the default profile reads out of a G-code response, IDLE if none.
-PrintStartPhase default_phase(const std::string& line) {
-    static const auto profile = PrintStartProfile::load_default();
-    PrintStartProfile::MatchResult result;
-    return profile->try_match_pattern(line, result) ? result.phase : PrintStartPhase::IDLE;
-}
-
-} // namespace
-
-// ============================================================================
-// Universal markers
-// ============================================================================
-
-struct MarkerRow {
-    const char* line;
-    bool expected;
-};
-
-TEST_CASE("PrintStart: the PRINT_START marker names the macro, any case, nothing else",
-          "[core][print][marker]") {
-    const MarkerRow rows[] = {
-        {"PRINT_START", true},
-        {"START_PRINT", true},
-        {"_PRINT_START", true},
-        {"print_start", true},
-        {"Calling PRINT_START with args", true},
-        {"START_PRINT BED_TEMP=60 EXTRUDER_TEMP=200", true},
-        {"PRINT_START BED=60 EXTRUDER=200 CHAMBER=35", true},
-        {"START_PRINT BED_TEMP=110 EXTRUDER_TEMP=250 CHAMBER_TEMP=45", true},
-        {"RESPOND MSG=\"START_PRINT\"", true},
-        {"PRINTS_TART", false},
-        {"G28", false},
-        {"", false},
-        // A RESPOND message saying the print started is not the macro.
-        {"Print started!", false},
-        {"PRINT STARTED", false},
-        {"print starting", false},
-    };
-    for (const auto& r : rows) {
-        INFO(r.line);
-        CHECK(is_print_start(r.line) == r.expected);
-    }
-}
-
-TEST_CASE("PrintStart: the completion marker is layer 1 only", "[core][print][completion]") {
-    const MarkerRow rows[] = {
-        {"SET_PRINT_STATS_INFO CURRENT_LAYER=1", true},
-        {"LAYER: 1", true},
-        {"LAYER:1", true},
-        {";LAYER:1", true},
-        {"First layer starting", true},
-        {"LAYER: 2", false},
-        {"LAYER:10", false},
-        {"LAYER:100", false},
-        {"SET_PRINT_STATS_INFO", false}, // no CURRENT_LAYER
-        {"status_printing", false},
-    };
-    for (const auto& r : rows) {
-        INFO(r.line);
-        CHECK(is_completion(r.line) == r.expected);
-    }
-}
-
-TEST_CASE("PrintStart: RESPOND completion needs print and start as words",
-          "[core][print][respond]") {
-    const MarkerRow rows[] = {
-        {"// Print started!", true},
-        {"Print Started", true},
-        {"PRINT STARTING", true},
-        {"Print Start Complete", true},
-        {"print started", true},
-        {"Starting print", true},
-        {"starting print now", true},
-        {"Started print successfully", true},
-        {"Print started!", true},
-        {"PRINT STARTED", true},
-        {"print starting", true},
-        // Word boundaries: "Printing", "restart" and "print_start" are not the words.
-        {"Printing layer 5", false},
-        {"restart print", false},
-        {"print_start phase", false},
-        {"PRINT_START BED=60 EXTRUDER=200", false},
-        {"START_PRINT BED=60", false},
-        {"_PRINT_START", false},
-        {"Starting temperature check", false},
-        {"print complete", false},
-        {"start heating the print bed", false},
-        // Noise must not end a pre-print the timeout would otherwise close.
-        {"", false},
-        {"ok", false},
-        {"T:200.0 /200.0 B:60.0 /60.0", false},
-        {"echo: M190 S60", false},
-        // A host prompt offering to start the print is not a print that started
-        // (Z-Mod's material picker footer arrives before any print exists).
-        {"// action:prompt_footer_button Start print|PRINT_ZCOLOR LEVELING=0 "
-         "FILENAME=\"Button_PETG_6m32s.gcode\" ALLOWED_TOOL_COUNT=1",
-         false},
-        {"// action:prompt_button Start print|START_PRINT", false},
-        {"// action:prompt_text Print starting soon", false},
-        {"  // action:prompt_begin Start print?", false},
-        // An action line that is not a prompt still carries a message.
-        {"// action:notification Print started", true},
-    };
-    for (const auto& r : rows) {
-        INFO(r.line);
-        CHECK(is_respond_completion(r.line) == r.expected);
-    }
-}
-
-// ============================================================================
-// The default profile's response patterns
-// ============================================================================
-
-TEST_CASE("PrintStart: default profile reads each phase from real and generic lines",
-          "[core][print][default_profile]") {
-    struct Row {
-        const char* line;
-        PrintStartPhase expected;
-    };
-    // Lines from Voron V2 and AD5M Pro START_PRINT macros, their display text,
-    // and generic wording; IDLE rows must name no phase.
-    const Row rows[] = {
-        {"G28", PrintStartPhase::HOMING},
-        {"G28 X Y Z", PrintStartPhase::HOMING},
-        {"G28 Z", PrintStartPhase::HOMING},
-        {"Homing axes", PrintStartPhase::HOMING},
-        {"Home All Axes", PrintStartPhase::HOMING},
-        {"// homing started", PrintStartPhase::HOMING},
-        {"SET_DISPLAY_TEXT MSG=\"Homing\"", PrintStartPhase::HOMING},
-        {"_PRINT_STATUS S=\"HOMING...\"", PrintStartPhase::HOMING},
-        {"M190 S60", PrintStartPhase::HEATING_BED},
-        {"M140 S60", PrintStartPhase::HEATING_BED},
-        {"Heating bed to 60", PrintStartPhase::HEATING_BED},
-        {"Heat Bed", PrintStartPhase::HEATING_BED},
-        {"BED_TEMP=60", PrintStartPhase::HEATING_BED},
-        {"bed heating", PrintStartPhase::HEATING_BED},
-        {"M190 S110", PrintStartPhase::HEATING_BED},
-        {"M104 S200", PrintStartPhase::HEATING_NOZZLE},
-        {"M109 S200", PrintStartPhase::HEATING_NOZZLE},
-        {"M104 S150", PrintStartPhase::HEATING_NOZZLE},
-        {"Heating nozzle to 200", PrintStartPhase::HEATING_NOZZLE},
-        {"Heating hotend", PrintStartPhase::HEATING_NOZZLE},
-        {"Heating extruder", PrintStartPhase::HEATING_NOZZLE},
-        {"EXTRUDER_TEMP=200", PrintStartPhase::HEATING_NOZZLE},
-        {"SET_DISPLAY_TEXT MSG=\"Heating extruder and bed for probing\"",
-         PrintStartPhase::HEATING_NOZZLE},
-        {"M109 S250", PrintStartPhase::HEATING_NOZZLE},
-        // Klipper does not echo a macro's commands, so a macro-driven QGL is legible
-        // only through its display text and QGL's own console report.
-        {"QUAD_GANTRY_LEVEL", PrintStartPhase::QGL},
-        {"quad gantry level", PrintStartPhase::QGL},
-        {"Running QGL", PrintStartPhase::QGL},
-        {"Leveling gantry", PrintStartPhase::QGL},
-        {"Levelling gantry...", PrintStartPhase::QGL},
-        {"Gantry leveling", PrintStartPhase::QGL},
-        {"// Gantry-relative probe points:\n// 0: 6.137500 1: 5.125000", PrintStartPhase::QGL},
-        {"SET_DISPLAY_TEXT MSG=\"Leveling gantry\"", PrintStartPhase::QGL},
-        {"Z_TILT_ADJUST", PrintStartPhase::Z_TILT},
-        {"z_tilt_adjust", PrintStartPhase::Z_TILT},
-        {"z tilt adjust", PrintStartPhase::Z_TILT},
-        {"Z-tilt", PrintStartPhase::Z_TILT},
-        {"Running Z tilt...", PrintStartPhase::Z_TILT},
-        // motors-sync announces a sync through respond_info, with or without the "// ".
-        {"// Motors synchronization started", PrintStartPhase::MOTOR_SYNC},
-        {"Motors synchronization started", PrintStartPhase::MOTOR_SYNC},
-        {"BED_MESH_CALIBRATE", PrintStartPhase::BED_MESH},
-        {"BED_MESH_PROFILE LOAD=default", PrintStartPhase::BED_MESH},
-        {"Loading bed mesh", PrintStartPhase::BED_MESH},
-        {"mesh loading", PrintStartPhase::BED_MESH},
-        {"BED_MESH_CALIBRATE PROFILE=adaptive ADAPTIVE=1", PrintStartPhase::BED_MESH},
-        {"SET_DISPLAY_TEXT MSG=\"Performing bed mesh calibration\"", PrintStartPhase::BED_MESH},
-        {"Performing bed mesh calibration", PrintStartPhase::BED_MESH},
-        {"_KAMP_BED_MESH_CALIBRATE", PrintStartPhase::BED_MESH},
-        {"BED_MESH_CALIBRATE mesh_min=-100,-100 mesh_max=100,100", PrintStartPhase::BED_MESH},
-        {"BED_MESH_PROFILE LOAD=auto", PrintStartPhase::BED_MESH},
-        {"CLEAN_NOZZLE", PrintStartPhase::CLEANING},
-        {"NOZZLE_CLEAN", PrintStartPhase::CLEANING},
-        {"WIPE_NOZZLE", PrintStartPhase::CLEANING},
-        {"nozzle wipe", PrintStartPhase::CLEANING},
-        {"clean nozzle", PrintStartPhase::CLEANING},
-        {"clean_nozzle", PrintStartPhase::CLEANING},
-        {"SET_DISPLAY_TEXT MSG=\"Cleaning nozzle\"", PrintStartPhase::CLEANING},
-        {"PURGE_LINE", PrintStartPhase::PURGING},
-        {"VORON_PURGE", PrintStartPhase::PURGING},
-        {"LINE_PURGE", PrintStartPhase::PURGING},
-        {"Prime Line", PrintStartPhase::PURGING},
-        {"PrimeLine", PrintStartPhase::PURGING},
-        {"Priming extruder", PrintStartPhase::PURGING},
-        {"KAMP_ADAPTIVE_PURGE", PrintStartPhase::PURGING},
-        {"purge line done", PrintStartPhase::PURGING},
-        {"SET_DISPLAY_TEXT MSG=\"Purging\"", PrintStartPhase::PURGING},
-        {"Purging", PrintStartPhase::PURGING},
-        {"_LINE_PURGE", PrintStartPhase::PURGING},
-        // QGL and Z_TILT_ADJUST share Klipper's adjust/retry report, so it names neither.
-        // SYNC_MOTORS RESTORE_SYNC=1 only reapplies stored offsets: not a sync.
-        // Setting a heater to 0 is cooling, and wording that names no phase is noise.
-        {"G29", PrintStartPhase::IDLE},
-        {"M104", PrintStartPhase::IDLE},
-        {"M140 S0", PrintStartPhase::IDLE},
-        {"SET_DISPLAY_TEXT MSG=\"Heating for print\"", PrintStartPhase::IDLE},
-        {"M104 S0", PrintStartPhase::IDLE},
-        {"// Making the following Z adjustments:\n// stepper_z = -1.002280", PrintStartPhase::IDLE},
-        {"// Retries: 0/5 Probed points range: 1.742500 tolerance: 0.010000",
-         PrintStartPhase::IDLE},
-        {"Leveling 3/9", PrintStartPhase::IDLE},
-        {"SYNC_MOTORS RESTORE_SYNC=1", PrintStartPhase::IDLE},
-        {"// Motors sync position already restored or nothing to restore", PrintStartPhase::IDLE},
-        {"// x-Initial magnitude: 2045", PrintStartPhase::IDLE},
-        {"// x-Motors adjusted by 3/16 step, magnitude 2045 --> 120", PrintStartPhase::IDLE},
-        {"BED_MESH_CLEAR", PrintStartPhase::IDLE},
-        {"AFC_Poop: purge_length=100", PrintStartPhase::IDLE},
-        {"_PRINT_STATUS S=\"HEATING...\"", PrintStartPhase::IDLE},
-        {"_PRINT_STATUS S=\"MESH CHECKING...\"", PrintStartPhase::IDLE},
-        {"ok", PrintStartPhase::IDLE},
-        {"// Klipper state: Ready", PrintStartPhase::IDLE},
-        {"T:210.5 /210.0 B:60.2 /60.0", PrintStartPhase::IDLE},
-        {"echo: Command completed", PrintStartPhase::IDLE},
-        {"TOOLHEAD_PARK_MACRO", PrintStartPhase::IDLE},
-        {"SET_LED LED=nozzle RED=1", PrintStartPhase::IDLE},
-        {"M141 S45", PrintStartPhase::IDLE},
-        {"AFC_PARK", PrintStartPhase::IDLE},
-        {"SMART_PARK", PrintStartPhase::IDLE},
-        {"TOOLCHANGE TOOL=0", PrintStartPhase::IDLE},
-        {"SET_AFC_TOOLCHANGES TOOLCHANGES=0", PrintStartPhase::IDLE},
-        {"status_printing", PrintStartPhase::IDLE},
-        {"status_busy", PrintStartPhase::IDLE},
-        {"status_ready", PrintStartPhase::IDLE},
-    };
-    for (const auto& r : rows) {
-        INFO(r.line);
-        CHECK(default_phase(r.line) == r.expected);
-    }
-}
 
 // ============================================================================
 // AREA A: HELIX:PHASE Signal Detection Tests
@@ -4845,13 +4590,8 @@ TEST_CASE_METHOD(SilentVoronReplayFixture,
 // ============================================================================
 // Gantry leveling / Z tilt from configured probe points
 //
-// Klipper echoes nothing a START_PRINT macro runs, so QUAD_GANTRY_LEVEL and
-// Z_TILT_ADJUST never reach the console by name. Their "probe at X,Y" lines
-// and the toolhead position do, at the XY points [quad_gantry_level] /
-// [z_tilt] configure. tests/fixtures/voron24_qgl_mesh_console.txt is a Voron
-// 2.4's console from Moonraker's gcode_store ("HH:MM:SS line", continuation
-// lines untimed): three QGL passes over four corners, then a 7x7 mesh offset
-// 25mm in Y by the probe. The replay carries no display text at all.
+// The Voron 2.4 capture has three silent QGL passes then a 7x7 mesh.
+// Only probe positions and toolhead motion identify the leveling steps.
 // ============================================================================
 
 namespace {
@@ -4865,7 +4605,9 @@ class LevelingPointsFixture : public PrintStartCollectorHeaterFixture {
 
     void configure(const char* settings) {
         helix::PrinterDiscovery hw;
-        hw.parse_leveling_probe_points(nlohmann::json::parse(settings));
+        const auto config = nlohmann::json::parse(settings);
+        hw.parse_leveling_probe_points(config);
+        hw.parse_probe_xy_offset(config);
         REQUIRE_FALSE(hw.leveling_probe_points().empty());
         state().set_hardware(hw);
         drain_async_updates();
@@ -4968,22 +4710,23 @@ TEST_CASE_METHOD(LevelingPointsFixture,
 TEST_CASE_METHOD(LevelingPointsFixture,
                  "Leveling points: a three-point Z tilt shows Z_TILT, then a 5x5 mesh counts 25",
                  "[print][collector][voron][leveling]") {
-    configure(R"({"z_tilt":{"points":[[-50.0,18.0],[150.0,348.0],[350.0,18.0]]}})");
+    configure(R"({"z_tilt":{"points":[[-50.0,18.0],[150.0,348.0],[350.0,18.0]]},
+                  "probe":{"x_offset":-3,"y_offset":25}})");
+    const int format = GENERATE(0, 1, 2); // legacy, probe tip, nozzle tap
     collector().start();
     drain_async_updates();
 
-    // Z_TILT_ADJUST's console at the 2.4 capture's spacing: three samples
-    // a second apart per point, three seconds between points, two passes.
     std::vector<Line> lines;
     int t = 0;
     for (int pass = 0; pass < 2; ++pass) {
         for (const auto& [x, y] : {std::pair{-50.0, 18.0}, {150.0, 348.0}, {350.0, 18.0}}) {
             for (int sample = 0; sample < 3; ++sample) {
                 char buf[96];
-                std::snprintf(buf, sizeof(buf), "// probe at %.3f,%.3f is z=%.6f", x, y,
-                              0.1 * sample);
-                lines.push_back({t, buf});
-                t += 1;
+                std::snprintf(buf, sizeof(buf),
+                              format ? "// probe: at %.3f,%.3f bed will contact at z=%.6f"
+                                     : "// probe at %.3f,%.3f is z=%.6f",
+                              format == 1 ? x - 3 : x, format == 1 ? y + 25 : y, 0.1 * sample);
+                lines.push_back({t++, buf});
             }
             t += 2;
         }

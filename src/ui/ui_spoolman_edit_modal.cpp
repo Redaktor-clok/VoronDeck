@@ -439,15 +439,7 @@ void SpoolEditModal::handle_save() {
 
     spdlog::info("[SpoolEditModal] Saving spool {} edits", working_spool_.id);
 
-    // Split changes into spool-level and filament-level PATCHes (shared with
-    // the AMS edit overlay's spool-edit save).
-    nlohmann::json spool_patch;
-    nlohmann::json filament_patch;
-    SpoolmanSlotSaver::build_spool_patches(original_spool_, working_spool_, spool_patch,
-                                           filament_patch);
-
     int spool_id = working_spool_.id;
-    int filament_id = working_spool_.filament_id;
     auto token = lifetime_.token();
 
     // Completion handler — called after all PATCHes succeed
@@ -473,29 +465,8 @@ void SpoolEditModal::handle_save() {
         });
     };
 
-    // Send spool PATCH first, then filament PATCH if needed
-    if (!spool_patch.empty()) {
-        api_->spoolman().update_spoolman_spool(
-            spool_id, spool_patch,
-            [this, token, filament_id, filament_patch, on_all_saved, on_error]() {
-                token.defer("SpoolEditModal::after_spool_patch",
-                            [this, token, filament_id, filament_patch, on_all_saved, on_error]() {
-                                if (!filament_patch.empty() && filament_id > 0) {
-                                    api_->spoolman().update_spoolman_filament(
-                                        filament_id, filament_patch, on_all_saved, on_error);
-                                } else {
-                                    on_all_saved();
-                                }
-                            });
-            },
-            on_error);
-    } else if (!filament_patch.empty() && filament_id > 0) {
-        api_->spoolman().update_spoolman_filament(filament_id, filament_patch, on_all_saved,
-                                                  on_error);
-    } else {
-        // Nothing to save (shouldn't happen since is_dirty() was true)
-        handle_close();
-    }
+    SpoolmanSlotSaver::save_spool_edits(*api_, original_spool_, working_spool_, on_all_saved,
+                                        on_error);
 }
 
 void SpoolEditModal::handle_color_clicked() {

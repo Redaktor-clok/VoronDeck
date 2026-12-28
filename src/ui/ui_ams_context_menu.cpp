@@ -854,23 +854,32 @@ void open_slot_editor(lv_obj_t* parent_screen, IMoonrakerAPI* api, int slot_inde
         return;
     }
 
+    const SlotInfo opened = backend->get_slot_info(slot_index);
     get_ams_edit_overlay().show_for_slot(
-        parent_screen, slot_index, backend->get_slot_info(slot_index), api,
-        [](const AmsEditOverlay::EditResult& result) {
-            if (!result.saved || result.slot_index < 0) {
+        parent_screen, slot_index, opened, api,
+        [source = backend, slot_index, spool = opened.spoolman_id,
+         grams = opened.remaining_weight_g](const AmsEditOverlay::EditResult& result) {
+            if (!result.saved || result.slot_index < 0 || result.slot_index != slot_index) {
                 return;
             }
             AmsBackend* backend = AmsState::instance().get_backend();
-            if (!backend) {
+            if (!backend || backend != source) {
+                NOTIFY_WARNING(lv_tr("Multi-Filament System not available"));
                 return;
             }
-            // Capture the pre-edit slot BEFORE the commit: its unlink arm (clear the
-            // server active spool) needs the old link.
-            SlotInfo original = backend->get_slot_info(result.slot_index);
-            AmsError err = AmsState::instance().commit_slot_edit(result.slot_index, original,
-                                                                 result.slot_info);
+            const SlotInfo original = backend->get_slot_info(slot_index);
+            if (original.spoolman_id != spool) {
+                NOTIFY_WARNING(lv_tr("Failed to save spool"));
+                return;
+            }
+            // A print can consume filament while the editor holds its opening snapshot.
+            SlotInfo edited = result.slot_info;
+            if (edited.spoolman_id == spool && edited.remaining_weight_g == grams) {
+                edited.remaining_weight_g = original.remaining_weight_g;
+            }
+            AmsError err = AmsState::instance().commit_slot_edit(slot_index, original, edited);
             if (err.success() || err.partially_applied) {
-                offer_edit_follow_up(result.slot_index, original, result.slot_info);
+                offer_edit_follow_up(slot_index, original, edited);
             }
             if (!err.success()) {
                 notify_ams_error(err);

@@ -130,7 +130,7 @@ static void print_help(const char* program_name) {
     printf("  --debug-subjects     Enable verbose subject debugging with stack traces\n");
     printf("  --debug-touches      Draw ripple effects at each touch point for debugging\n");
     printf("  --no-sound           Disable all sound output (prevents audio backend init)\n");
-    printf("  --moonraker <url>    Override Moonraker URL (e.g., ws://192.168.1.100:7125)\n");
+    printf("  --moonraker <url>    Override Moonraker URL (host:port, ws:// or wss://)\n");
     printf("  --detect-printer     Detect printer via Moonraker REST, print JSON, exit\n");
     printf("                       (use with --host/--port; default 127.0.0.1:7125)\n");
     printf("  --probe-egl          Report whether EGL comes up on a GPU here, then exit\n");
@@ -271,6 +271,58 @@ bool parse_screen_size_string(const char* size_str, int& out_width, int& out_hei
         out_height = h;
     }
     return true;
+}
+
+static bool normalize_moonraker_url(std::string& url) {
+    if (url.empty() || url.find_first_of(" \t\r\n#") != std::string::npos) {
+        return false;
+    }
+    const auto scheme = url.find("://");
+    if (scheme == std::string::npos || scheme > url.find_first_of("/?")) {
+        url.insert(0, "ws://");
+    } else {
+        url.replace(0, scheme, text_io::to_lower(url.substr(0, scheme)));
+    }
+    if (url.rfind("ws://", 0) != 0 && url.rfind("wss://", 0) != 0) {
+        return false;
+    }
+    const auto start = url.find("://") + 3;
+    const auto authority = url.substr(start, url.find_first_of("/?", start) - start);
+    if (authority.empty() || authority.front() == ':' || authority.find('@') != std::string::npos) {
+        return false;
+    }
+    const auto port = authority.front() == '[' ? authority.find(']') : authority.find(':');
+    if (authority.front() == '[' && (port == std::string::npos || port == 1)) {
+        return false;
+    }
+    const auto separator = authority.front() == '[' ? port + 1 : port;
+    if (separator < authority.size() &&
+        (authority[separator] != ':' || !is_valid_port(authority.substr(separator + 1)))) {
+        return false;
+    }
+    // Keep an IPv6 literal and the reverse proxy path intact. Only the socket
+    // request gets the query string.
+    const auto query = url.find('?');
+    std::string base = url.substr(0, query);
+    while (base.back() == '/') {
+        base.pop_back();
+    }
+    constexpr size_t suffix = sizeof("/websocket") - 1;
+    if (base.size() < start + authority.size() + suffix ||
+        base.compare(base.size() - suffix, suffix, "/websocket") != 0) {
+        base += "/websocket";
+    }
+    url.replace(0, query, base);
+    return true;
+}
+
+std::string CliArgs::moonraker_http_base_url() const {
+    if (moonraker_url.rfind("ws://", 0) != 0 && moonraker_url.rfind("wss://", 0) != 0) {
+        return {};
+    }
+    // Replace just "ws" with "http" so the "s" in wss:// also applies to REST.
+    const auto suffix = moonraker_url.rfind("/websocket", moonraker_url.find('?'));
+    return "http" + moonraker_url.substr(2, suffix - 2);
 }
 
 bool parse_cli_args(int argc, char** argv, CliArgs& args, int& screen_width, int& screen_height) {
@@ -578,14 +630,9 @@ bool parse_cli_args(int argc, char** argv, CliArgs& args, int& screen_width, int
                 return false;
             }
             args.moonraker_url = value;
-            // Normalize: accept either host:port or full ws:// URL
-            if (args.moonraker_url.find("://") == std::string::npos) {
-                // Assume ws:// scheme if not provided
-                args.moonraker_url = "ws://" + args.moonraker_url;
-            }
-            // Append /websocket if not present
-            if (args.moonraker_url.find("/websocket") == std::string::npos) {
-                args.moonraker_url += "/websocket";
+            if (!normalize_moonraker_url(args.moonraker_url)) {
+                printf("Error: --moonraker expects host:port, ws:// or wss://\n");
+                return false;
             }
         }
         // Remote control (compiled out of packaged builds, see HELIX_ENABLE_REMOTE_CONTROL

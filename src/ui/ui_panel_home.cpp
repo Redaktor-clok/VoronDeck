@@ -383,11 +383,14 @@ void HomePanel::apply_edit_swipe_policy() {
     }
     helix::ui::carousel_set_swipe(carousel_,
                                   edit_holds_page ? CarouselSwipe::Disabled : CarouselSwipe::Auto);
-    // The next-page slot carries the + that adds a page and stays a drag's drop
-    // target, so its tile is within reach whenever the slot exists. A drop that
-    // creates a page leaves the session scoped to it, and the carousel resting
-    // on it, until the page-set rebuild on the next tick.
-    helix::ui::carousel_set_trailing_tiles_reachable(carousel_, next_page_container_ != nullptr);
+    // Keep an active drag's drop target until the page-set rebuild.
+    const bool can_add = grid_edit_mode_.is_active() ||
+                         helix::InputSettingsManager::instance().get_home_edit_mode_enabled();
+    if (!can_add && !pages_.empty() &&
+        ui_carousel_get_current_page(carousel_) >= static_cast<int>(pages_.size())) {
+        ui_carousel_goto_page(carousel_, static_cast<int>(pages_.size()) - 1, false);
+    }
+    helix::ui::carousel_set_trailing_tiles_reachable(carousel_, can_add && next_page_container_);
 }
 
 void HomePanel::build_carousel(int initial_page) {
@@ -1119,6 +1122,8 @@ void HomePanel::on_activate() {
                                              [this] { refresh_header_network(); });
     }
     refresh_header_network();
+
+    apply_edit_swipe_policy();
 
     // Notify only the active page's widgets that the panel is visible
     if (active_page_index_ >= 0 && active_page_index_ < static_cast<int>(pages_.size())) {

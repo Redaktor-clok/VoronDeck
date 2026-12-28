@@ -30,7 +30,7 @@ struct ProbeProgress {
  *
  * Handles two formats:
  *  1. "Probing point 5/25", "Probe point 5 of 25", "Probing mesh point 5/25"
- *  2. "probe at X,Y is z=Z" (fallback — caller must maintain a running count)
+ *  2. A probe sample (fallback — caller must maintain a running count)
  *
  * For format (1), returns {current, total}.
  * For format (2), returns std::nullopt — use is_probe_result_line() to detect
@@ -58,12 +58,15 @@ inline std::optional<ProbeProgress> parse_probe_progress(const std::string& line
 }
 
 /**
- * @brief Check if a line is a "probe at X,Y is z=Z" result line
+ * @brief Recognize Klipper probe samples before and after the 20260109 change.
  *
  * These lines appear on firmware that doesn't emit "Probing point X/Y" progress
  * markers. Callers should maintain their own running count when this returns true.
  */
 inline bool is_probe_result_line(const std::string& line) {
+    if (const auto at = line.find("probe: at "); at != std::string::npos) {
+        return line.find(" bed will contact at z=", at) != std::string::npos;
+    }
     return line.find("probe at ") != std::string::npos && line.find(" is z=") != std::string::npos;
 }
 
@@ -75,15 +78,19 @@ inline bool is_probe_result_line(const std::string& line) {
  * so its samples look exactly like a mesh point's until this line arrives.
  */
 inline bool is_standalone_probe_result_line(const std::string& line) {
-    return line.find("Result is z=") != std::string::npos;
+    const auto at = line.find("Result: at ");
+    return line.find("Result is z=") != std::string::npos ||
+           (at != std::string::npos &&
+            line.find(" estimate contact at z=", at) != std::string::npos);
 }
 
 /**
- * @brief (x,y) position parsed from a "probe at X,Y is z=Z" line
+ * @brief XY as reported by a probe sample.
  */
 struct ProbePosition {
     double x;
     double y;
+    bool at_probe = false; ///< Modern samples report contact XY, older ones report toolhead XY.
 };
 
 /**
@@ -129,9 +136,10 @@ inline std::optional<int> parse_adapted_probe_count(const std::string& line) {
 }
 
 inline std::optional<ProbePosition> parse_probe_position(const std::string& line) {
-    // Matches "probe at x: 181.474, y: 55.048 is z=..." and "probe at 150.0,150.0 is z=..."
+    // Keep the named coordinates and whitespace separators used by older forks.
     static const helix::Regex pos_regex(
-        R"(probe at (?:x:\s*)?(-?\d+(?:\.\d+)?)[,\s]+(?:y:\s*)?(-?\d+(?:\.\d+)?)\s+is z=)");
+        R"(probe:? at (?:x:\s*)?(-?\d+(?:\.\d+)?)[,\s]+(?:y:\s*)?(-?\d+(?:\.\d+)?))"
+        R"(\s+(?:is|bed will contact at) z=)");
     helix::RegexMatch match;
     if (helix::regex_search(line, match, pos_regex) && match.size() == 3) {
         const auto x = helix::text_io::parse_leading<double>(match[1].str());
@@ -139,7 +147,7 @@ inline std::optional<ProbePosition> parse_probe_position(const std::string& line
         if (!x || !y) {
             return std::nullopt;
         }
-        return ProbePosition{*x, *y};
+        return ProbePosition{*x, *y, line.find("probe: at ") != std::string::npos};
     }
     return std::nullopt;
 }

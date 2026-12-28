@@ -1110,12 +1110,11 @@ void NetworkSettingsOverlay::finish_wlan_toggle(bool requested, bool success, bo
         lv_subject_notify(&mac_address_);
     }
 
-    // Deferred to here rather than run on the click so the LVGL thread never
-    // does a synchronous disk write while the user is still touching the
-    // switch. This save also flushes the expectation WiFiManager stages for the
-    // same toggle: it queues that write ahead of this callback, so the pair
-    // still costs one write.
-    SystemSettingsManager::instance().set_wifi_enabled(outcome.enabled);
+    // Saving also flushes the manager's staged expectation. A failed
+    // backend start must not disable the radio on the next boot.
+    if (!requested || success || (wifi_manager_ && wifi_manager_->is_backend_running())) {
+        SystemSettingsManager::instance().set_wifi_enabled(outcome.enabled);
+    }
 
     // Update combined network status
     update_any_network_connected();
