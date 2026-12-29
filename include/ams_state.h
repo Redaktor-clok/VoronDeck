@@ -2042,13 +2042,11 @@ class AmsState {
      * @brief Commit a backend-slot spool edit through every backing store.
      *
      * Single authority for spool assignment changes on backend slots. Order:
-     * 1. S1: Spoolman server active spool — set when linking (id > 0), clear
-     *    (post 0) when unlinking a previously-linked slot. Ungated on
-     *    manages_active_spool() by design: matches the previous overlay
-     *    semantics (see spec § follow-ups for the SET-arm gating question).
+     * 1. S3: backend->commit_user_edit() dispatches the firmware change.
+     *    A refused edit leaves the active spool and cache alone.
      * 2. S6: invalidate the old spool's identity cache when the link changed.
-     * 3. S3: backend->commit_user_edit() (firmware SET_SPOOL_ID gcode rides inside
-     *    its apply_user_edit()).
+     * 3. S1: only the loaded lane may switch the active spool. Respect firmware
+     *    ownership on link and clear only the matching active spool on unlink.
      * 4. S4+S7: sync_from_backend().
      *
      * This is the method layer: it performs the edit against every backing

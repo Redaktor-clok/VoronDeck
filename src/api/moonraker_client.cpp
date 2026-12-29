@@ -161,9 +161,33 @@ void MoonrakerClient::stop_health_timer() {
     spdlog::debug("[Moonraker Client] Health check timer stopped");
 }
 
-void MoonrakerClient::start_klippy_state_poll() {
+void MoonrakerClient::report_klippy_error_at_connect() {
+    auto poll = klippy_state_poll_;
+    // A restart on the same socket already has an authoritative poll. Replacing
+    // it with a discovery seed would lose its reply behind the live-state guard.
+    const bool seed = !poll->started_at.load() || poll->for_discovery.load();
+    if (seed) {
+        start_klippy_state_poll(true);
+    }
+    const auto generation = poll->generation.load();
+    const auto epoch = get_printer_state().network_state().klippy_epoch();
+    // server.info names the fault without its reason. Don't carry an older
+    // shutdown's message into it or overwrite a live state that arrived meanwhile.
+    helix::ui::queue_update("MoonrakerClient::klippy_error", [poll, generation, epoch, seed]() {
+        auto& printer = get_printer_state();
+        if (poll->generation.load() == generation &&
+            printer.network_state().klippy_epoch() == epoch) {
+            printer.apply_klippy_status({{"state", "error"}, {"state_message", ""}}, 0.0, seed,
+                                        epoch);
+        }
+    });
+    poll_klippy_state();
+}
+
+void MoonrakerClient::start_klippy_state_poll(bool for_discovery) {
     klippy_state_poll_->generation.fetch_add(1);
     klippy_state_poll_->in_flight.store(false);
+    klippy_state_poll_->for_discovery.store(for_discovery);
     klippy_state_poll_->started_at.store(steady_ticks_now());
     spdlog::debug("[Moonraker Client] Polling printer.info until Klippy's state settles");
 }
@@ -194,9 +218,14 @@ void MoonrakerClient::poll_klippy_state() {
     }
 
     const uint64_t generation = poll->generation.load();
+    const uint64_t epoch = get_printer_state().network_state().klippy_epoch();
+    const bool seed = poll->for_discovery.load();
     send_jsonrpc(
         "printer.info", json::object(),
-        [poll, generation](const json& response) {
+        [poll, generation, epoch, seed](const json& response) {
+            if (poll->generation.load() != generation) {
+                return;
+            }
             poll->in_flight.store(false);
             const json* result = helix::json_util::find_member(response, "result");
             const KlippyStatus status = result ? parse_klippy_status(*result) : KlippyStatus{};
@@ -220,18 +249,20 @@ void MoonrakerClient::poll_klippy_state() {
             spdlog::info("[Moonraker Client] Klippy state after disconnect: '{}' ({})", state,
                          message);
             json webhooks = {{"state", state}, {"state_message", message}};
-            const uint64_t epoch = get_printer_state().network_state().klippy_epoch();
-            helix::ui::queue_update("MoonrakerClient::klippy_state_poll", [webhooks, epoch]() {
-                // A frame from before the socket last closed describes a session
-                // that is gone.
-                if (get_printer_state().network_state().klippy_epoch() != epoch) {
-                    return;
-                }
-                get_printer_state().apply_klippy_status(webhooks, 0.0, false, epoch);
-            });
+            helix::ui::queue_update(
+                "MoonrakerClient::klippy_state_poll", [webhooks, epoch, seed]() {
+                    // A frame from before the socket last closed describes a session
+                    // that is gone.
+                    if (get_printer_state().network_state().klippy_epoch() != epoch) {
+                        return;
+                    }
+                    get_printer_state().apply_klippy_status(webhooks, 0.0, seed, epoch);
+                });
         },
-        [poll](const MoonrakerError& err) {
-            poll->in_flight.store(false);
+        [poll, generation](const MoonrakerError& err) {
+            if (poll->generation.load() == generation) {
+                poll->in_flight.store(false);
+            }
             spdlog::debug("[Moonraker Client] Klippy state poll failed: {}", err.message);
         },
         0, /*silent=*/true);
@@ -1448,6 +1479,9 @@ void MoonrakerClient::discover_printer(
         last_discovery_complete_ = on_complete;
     }
 
+    if (klippy_state_poll_->for_discovery.exchange(false)) {
+        stop_klippy_state_poll("new discovery");
+    }
     discovery_.start(on_complete, on_error);
 }
 

@@ -4,6 +4,7 @@
 #include "ui_update_queue.h"
 
 #include "../lvgl_test_fixture.h"
+#include "../test_helpers/scoped_printer_discovery.h"
 #include "../test_helpers/spoolman_panel_test_access.h"
 #include "ams_state.h"
 #include "ams_types.h"
@@ -20,6 +21,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <vector>
 
 #include "../catch_amalgamated.hpp"
@@ -162,13 +164,19 @@ TEST_CASE("panel set_active_spool commits through the shared external-spool path
     CHECK(SpoolmanPanelTestAccess::active_spool_id(f.panel) == 170);
 }
 
-TEST_CASE("panel set_active_spool server failure leaves every store untouched",
+TEST_CASE("panel set_active_spool failure or printer ownership leaves every store untouched",
           "[spoolman][commit][1283]") {
     SpoolmanPanelCommitFixture f;
     f.seed_external_link(169);
 
-    // Fail every Spoolman call like an unavailable component.
-    f.client.set_mock_spoolman_enabled(false);
+    const bool spoollink = GENERATE(false, true);
+    CAPTURE(spoollink);
+    std::optional<helix::test::ScopedPrinterDiscovery> printer;
+    if (spoollink) {
+        printer.emplace(helix::test::spoollink_printer_objects());
+    } else {
+        f.client.set_mock_spoolman_enabled(false);
+    }
 
     SpoolmanPanelTestAccess::seed_cached_spools(f.panel, {make_spool(170, "Jet Black")});
 

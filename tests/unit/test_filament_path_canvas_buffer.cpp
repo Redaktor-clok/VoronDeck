@@ -31,6 +31,23 @@ size_t argb_bytes(int32_t w, int32_t h) {
 
 } // namespace
 
+TEST_CASE_METHOD(LVGLTestFixture, "FilamentPath: the first refresh uses the pending layout",
+                 "[filament_path][canvas_buffer]") {
+    auto* path = ui_filament_path_canvas_create(test_screen());
+    REQUIRE(path != nullptr);
+    lv_obj_set_size(path, 400, 200);
+    lv_obj_update_layout(path);
+    // The open's first refresh is already queued. Shrink the content before
+    // it runs to exercise stale dimensions without risking an overrun.
+    lv_obj_set_width(path, 300);
+    lv_timer_handler();
+    auto* data = helix::ui::fpath::get_data(path);
+    REQUIRE(data->layers.overlay_buf != nullptr);
+    CHECK(lv_obj_get_width(path) == 300);
+    CHECK(data->layers.overlay_buf->header.w == 300);
+    lv_obj_delete(path);
+}
+
 // An AMS open sizes the path canvas twice: once to the column it has before the
 // slots exist, then to the column the slots leave it.
 TEST_CASE_METHOD(LVGLTestFixture,

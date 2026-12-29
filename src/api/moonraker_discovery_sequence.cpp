@@ -447,13 +447,9 @@ void MoonrakerDiscoverySequence::continue_discovery(uint64_t seq) {
             if (is_stale() || !is_current_sequence(seq))
                 return;
 
-            // Extract klippy_state from response
-            std::string klippy_state = "unknown";
-            if (server_info_response.contains("result") &&
-                server_info_response["result"].contains("klippy_state") &&
-                server_info_response["result"]["klippy_state"].is_string()) {
-                klippy_state = server_info_response["result"]["klippy_state"].get<std::string>();
-            }
+            const auto* result = json_util::find_member(server_info_response, "result");
+            const std::string klippy_state =
+                result ? json_util::safe_string(*result, "klippy_state", "unknown") : "unknown";
 
             spdlog::debug("[Moonraker Client] Klippy state gate check: {}", klippy_state);
 
@@ -467,6 +463,9 @@ void MoonrakerDiscoverySequence::continue_discovery(uint64_t seq) {
                 // Query them even when Klippy isn't ready so users can power on their printer.
                 discover_power_devices();
                 discover_sensors();
+                if (klippy_state == "error") {
+                    client_.report_klippy_error_at_connect();
+                }
 
                 // Deferred (retryable) вЂ” notify_klippy_ready/shutdown will retry.
                 client_.emit_event(MoonrakerEventType::DISCOVERY_DEFERRED, reason, true);

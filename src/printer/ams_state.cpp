@@ -2385,28 +2385,8 @@ AmsError AmsState::commit_slot_edit(int slot_index, const SlotInfo& original,
                         lv_tr("Multi-Filament System not available"));
     }
 
-    // S1 — server-side active spool (fire-and-forget, warn on failure). The
-    // active spool is the one feeding the toolhead, so only an edit on the
-    // loaded lane sets or clears it. It sets one unless the printer takes the
-    // link itself (helix_sets_active_spool_on_edit). An unlink clears the
-    // spool it unlinked whoever switches spools, since no firmware drops a
-    // link Moonraker holds.
-    if (api_ && backend->slot_is_actively_loaded(slot_index)) {
-        if (info.spoolman_id > 0 && helix_sets_active_spool_on_edit(backend)) {
-            api_->spoolman().set_active_spool(
-                info.spoolman_id, []() {},
-                [](const MoonrakerError& err) {
-                    spdlog::warn("[AmsState] Failed to set active spool: {}", err.message);
-                });
-        } else if (info.spoolman_id == 0) {
-            clear_active_spool_if(original.spoolman_id);
-        }
-    }
-
-    // S6 — stale identity otherwise survives until a server 404
-    if (original.spoolman_id > 0 && original.spoolman_id != info.spoolman_id) {
-        SpoolmanManager::invalidate_identity(original.spoolman_id);
-    }
+    // The edit itself can change which slot the backend reports as loaded.
+    const bool was_loaded = backend->slot_is_actively_loaded(slot_index);
 
     // S3 and the lane model: the backend slot write, with firmware gcode riding
     // inside it, and the user's declaration on the lane, through the same
@@ -2416,6 +2396,22 @@ AmsError AmsState::commit_slot_edit(int slot_index, const SlotInfo& original,
     // error still returns below, so the caller's toast still shows.
     if (!err.success() && !err.partially_applied) {
         return err;
+    }
+
+    // Only an accepted binding can affect the cache or the server's active spool.
+    if (original.spoolman_id > 0 && original.spoolman_id != info.spoolman_id) {
+        SpoolmanManager::invalidate_identity(original.spoolman_id);
+    }
+    if (api_ && was_loaded) {
+        if (info.spoolman_id > 0 && helix_sets_active_spool_on_edit(backend)) {
+            api_->spoolman().set_active_spool(
+                info.spoolman_id, []() {},
+                [](const MoonrakerError& err) {
+                    spdlog::warn("[AmsState] Failed to set active spool: {}", err.message);
+                });
+        } else if (info.spoolman_id == 0) {
+            clear_active_spool_if(original.spoolman_id);
+        }
     }
 
     // Where each tool owns its spool, ToolState holds the assignment and the

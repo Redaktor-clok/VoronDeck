@@ -7,6 +7,7 @@
 #include "lane_source_store.h"
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -94,6 +95,7 @@ from_lane_data_record(const nlohmann::json& j);
 struct LaneDataRecord {
     FilamentSlotOverride record;
     nlohmann::json wire;
+    std::string key{}; ///< Outer database key chosen when reconciling duplicate slots.
 };
 
 /// Parse a raw namespace document into per-slot records, reconciling duplicate
@@ -257,6 +259,36 @@ class FilamentSlotOverrideStore {
     // load_blocking_impl() and populated only on the lane_data parse path, so
     // a cache-fallback load leaves it empty rather than stale.
     std::unordered_map<int, LaneDataRecord> lane_data_records_;
+
+    // The startup view above stays immutable for callers. Reloads and successful writes
+    // refresh the write targets separately, even if a callback outlives the store.
+    struct WriteTargets {
+        struct Target {
+            std::string key;
+            nlohmann::json wire;
+        };
+        std::mutex mutex;
+        std::uint64_t revision = 0;
+        std::unordered_map<int, Target> slots;
+
+        std::uint64_t begin_read() {
+            std::lock_guard<std::mutex> lock(mutex);
+            return ++revision;
+        }
+
+        void adopt(const std::unordered_map<int, LaneDataRecord>& records, std::uint64_t read) {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (read != revision)
+                return; // A newer read or a committed edit overtook this request.
+            slots.clear();
+            for (const auto& [slot, entry] : records) {
+                slots[slot] = {entry.key, entry.wire};
+            }
+        }
+    };
+    std::shared_ptr<WriteTargets> targets_ = std::make_shared<WriteTargets>();
+    void write_slot(int slot, std::optional<FilamentSlotOverride> edit, SaveCallback cb);
+
     // Absolute path to the cache JSON file. Computed from cache_dir_ (or
     // get_user_config_dir() if empty). One file serves all backends; each
     // backend's slots live under doc[backend_id]["slots"].

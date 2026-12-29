@@ -2262,26 +2262,9 @@ TEST_CASE("FilamentSlotOverrideStore load_seated_slot_blocking returns nullopt w
     CHECK_FALSE(clear_ok);
 }
 
-// ============================================================================
-// lane_data key style: T<n> on tool changers, laneN on filament systems.
-//
-// A tool changer (Snapmaker U1, generic klipper-toolchanger) converges on
-// Mainsail #2510's "T<n>" outer key so HelixScreen's writes overwrite instead
-// of colliding in the shared lane_data namespace. Filament systems keep the
-// 1-based "laneN" key. Both styles carry the same 0-based inner "lane" field.
-// The reader is key-agnostic and prefers the record whose outer key is
-// canonical for its own style on duplicates. A one-shot migration rewrites
-// stale laneN records to T<n> on tool changers. See
-// docs/specs/filament_slots.md § "Interoperating readers and writers".
-// ============================================================================
-
 using helix::ams::LaneKeyStyle;
 
-// ---------------------------------------------------------------------------
-// A. Key style — write side
-// ---------------------------------------------------------------------------
-
-TEST_CASE("FilamentSlotOverrideStore save_async keys a Tool store T<n>, a Lane store lane<n+1>",
+TEST_CASE("New lanes use the configured key and an Orca-compatible zero-based string lane",
           "[filament_slot_override][lane_key_style]") {
     struct Row {
         const char* backend;
@@ -2291,84 +2274,91 @@ TEST_CASE("FilamentSlotOverrideStore save_async keys a Tool store T<n>, a Lane s
         std::vector<const char*> not_written;
     };
     const Row rows[] = {
-        // T is 0-based: slot 0 is T0, never T1.
         {"snapmaker", LaneKeyStyle::Tool, 0, "T0", {"lane1", "T1"}},
         {"ace", LaneKeyStyle::Lane, 1, "lane2", {"T1"}},
         {"cfs", LaneKeyStyle::Lane, 1, "lane2", {"T1"}},
         {"ifs", LaneKeyStyle::Lane, 1, "lane2", {"T1"}},
+        {"toolchanger", LaneKeyStyle::Tool, 2, "T2", {"lane3"}},
+        {"openams", LaneKeyStyle::Lane, 2, "lane3", {"T2"}},
     };
     for (const auto& row : rows) {
         INFO(row.backend);
         TmpCacheDir tmp("key_style_save");
-        MockPrinter mock_printer;
-        FilamentSlotOverrideStore store(&mock_printer.api, row.backend, row.style);
+        MockPrinter mock;
+        FilamentSlotOverrideStore store(&mock.api, row.backend, row.style);
         FilamentSlotOverrideStoreTestAccess::set_cache_directory(store, tmp.path);
         FilamentSlotOverride ovr;
         ovr.material = "PLA";
         bool done = false;
-        store.save_async(row.slot, ovr, [&](bool, std::string) { done = true; });
+        store.save_async(row.slot, ovr, [&](bool ok, std::string) { done = ok; });
         REQUIRE(done);
-        CHECK_FALSE(mock_printer.client.mock_db_get("lane_data", row.written).is_null());
+        const auto rec = mock.client.mock_db_get("lane_data", row.written);
+        REQUIRE(rec.at("lane") == std::to_string(row.slot));
         for (const char* key : row.not_written) {
-            INFO(key);
-            CHECK(mock_printer.client.mock_db_get("lane_data", key).is_null());
+            CHECK(mock.client.mock_db_get("lane_data", key).is_null());
         }
+        done = false;
+        store.clear_async(row.slot, [&](bool ok, std::string) { done = ok; });
+        REQUIRE(done);
+        CHECK(mock.client.mock_db_get("lane_data", row.written).is_null());
     }
 }
 
-TEST_CASE("FilamentSlotOverrideStore records carry a 0-based STRING lane field (Orca contract)",
+TEST_CASE("A lane edit follows its database key and keeps metadata only for the same spool",
           "[filament_slot_override][lane_key_style]") {
-    // Orca's safe_json_string (MoonrakerPrinterAgent.cpp:661) is is_string()-
-    // guarded with NO coercion, so the inner "lane" MUST be a JSON string or
-    // Orca silently drops the record (:796). Both styles must satisfy this.
-    MockPrinter mock_printer;
-    auto& api = mock_printer.api;
-
-    FilamentSlotOverride ovr;
-    ovr.material = "PLA";
-
-    SECTION("Tool style") {
-        TmpCacheDir tmp("orca_contract_tool");
-        FilamentSlotOverrideStore store(&api, "snapmaker", LaneKeyStyle::Tool);
-        FilamentSlotOverrideStoreTestAccess::set_cache_directory(store, tmp.path);
-        bool cb_done = false;
-        store.save_async(2, ovr, [&](bool, std::string) { cb_done = true; });
-        REQUIRE(cb_done);
-        auto rec = mock_printer.client.mock_db_get("lane_data", "T2");
-        REQUIRE(!rec.is_null());
-        REQUIRE(rec["lane"].is_string());
-        CHECK(rec["lane"] == "2");
-    }
-
-    SECTION("Lane style") {
-        TmpCacheDir tmp("orca_contract_lane");
-        FilamentSlotOverrideStore store(&api, "ace", LaneKeyStyle::Lane);
-        FilamentSlotOverrideStoreTestAccess::set_cache_directory(store, tmp.path);
-        bool cb_done = false;
-        store.save_async(2, ovr, [&](bool, std::string) { cb_done = true; });
-        REQUIRE(cb_done);
-        auto rec = mock_printer.client.mock_db_get("lane_data", "lane3");
-        REQUIRE(!rec.is_null());
-        REQUIRE(rec["lane"].is_string());
-        CHECK(rec["lane"] == "2");
-    }
-}
-
-TEST_CASE("FilamentSlotOverrideStore clear_async deletes the T-key on Tool key style",
-          "[filament_slot_override][lane_key_style]") {
-    TmpCacheDir tmp("tool_clear_t");
-    MockPrinter mock_printer;
-    auto& api = mock_printer.api;
-
-    mock_printer.client.mock_db_set("lane_data", "T0", json{{"lane", "0"}, {"material", "PLA"}});
-
-    FilamentSlotOverrideStore store(&api, "snapmaker", LaneKeyStyle::Tool);
+    TmpCacheDir tmp("shared_key");
+    MockPrinter mock;
+    FilamentSlotOverrideStore store(&mock.api, "openams");
     FilamentSlotOverrideStoreTestAccess::set_cache_directory(store, tmp.path);
+    const auto key = GENERATE("gate_0", "lane1");
+    const auto pair = GENERATE(std::pair(42, 42), std::pair(42, 50), std::pair(0, 0));
+    const auto [old_id, new_id] = pair;
+    const json tag = {{"uid", "AB12"}};
+    json row = {{"lane", "0"},
+                {"spool_id", old_id},
+                {"tag", tag},
+                {"vendor_name", "Former"},
+                {"helix_fingerprint", "old"},
+                {"remaining_weight_g", 999}};
+    mock.client.mock_db_set("lane_data", key, row);
+    REQUIRE(store.load_blocking().count(0) == 1);
+    FilamentSlotOverride edit;
+    edit.spoolman_id = new_id;
+    edit.material = "ABS";
+    store.save_async(0, edit, {});
+    auto saved = mock.client.mock_db_get("lane_data", key);
+    CHECK(saved["helix_material"] == "ABS");
+    CHECK_FALSE(saved.contains("vendor_name"));
+    CHECK_FALSE(saved.contains("helix_fingerprint"));
+    CHECK_FALSE(saved.contains("remaining_weight_g"));
+    CHECK((saved["tag"] == tag) == (new_id > 0 && new_id == old_id));
+    store.clear_async(0, {});
+    CHECK(mock.client.mock_db_get("lane_data", key).is_null());
+    store.save_async(0, edit, {});
+    CHECK_FALSE(mock.client.mock_db_get("lane_data", "lane1").contains("tag"));
+}
 
-    bool cb_done = false;
-    store.clear_async(0, [&](bool, std::string) { cb_done = true; });
-    REQUIRE(cb_done);
-    CHECK(mock_printer.client.mock_db_get("lane_data", "T0").is_null());
+TEST_CASE("Lane writes follow a new external record and a tool key migration",
+          "[filament_slot_override][lane_key_style]") {
+    TmpCacheDir tmp("lane_key_change");
+    MockPrinter mock;
+    FilamentSlotOverrideStore store(&mock.api, "toolchanger", LaneKeyStyle::Tool);
+    FilamentSlotOverrideStoreTestAccess::set_cache_directory(store, tmp.path);
+    const bool migrated = GENERATE(false, true);
+    mock.client.mock_db_set("lane_data", migrated ? "lane1" : "gate_0",
+                            {{"lane", "0"}, {"spool_id", 9}, {"tag", "abc"}});
+    if (migrated) {
+        REQUIRE(store.load_blocking().count(0) == 1);
+    } else {
+        store.reload_async([](const auto&) {});
+    }
+    FilamentSlotOverride edit;
+    edit.spoolman_id = 9;
+    store.save_async(0, edit, {});
+    const auto saved = mock.client.mock_db_get("lane_data", migrated ? "T0" : "gate_0");
+    CHECK(saved.contains("helix_declared"));
+    CHECK(saved.at("tag") == "abc");
+    CHECK(mock.client.mock_db_get("lane_data", migrated ? "lane1" : "T0").is_null());
 }
 
 TEST_CASE("lane_key_style_for maps AmsType to key style",

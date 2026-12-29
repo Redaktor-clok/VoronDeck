@@ -13,6 +13,7 @@
 
 #include "ams_state.h"
 #include "app_globals.h"
+#include "filament_accounting_controller.h"
 #include "static_panel_registry.h"
 #include "ui/ui_widget_helpers.h"
 #if HELIX_HAS_LABEL_PRINTER
@@ -566,6 +567,14 @@ void SpoolmanPanel::set_active_spool(int spool_id) {
     const SpoolInfo* found = find_cached_spool(spool_id);
     if (!found) {
         spdlog::warn("[{}] Spool {} not found in cache, cannot set active", get_name(), spool_id);
+        return;
+    }
+
+    // A local link edit cannot activate a spool when the printer owns the switch.
+    if (!helix::helix_sets_active_spool_on_edit(helix::AmsState::instance().get_backend(),
+                                                /*external_spool=*/true)) {
+        ToastManager::instance().show(ToastSeverity::WARNING, lv_tr("Failed to set active spool"),
+                                      3000);
         return;
     }
 

@@ -692,6 +692,9 @@ class MoonrakerClient : public hv::WebSocketClient, public IMoonrakerClient {
         discovery_.refresh_subscription();
     }
 
+    /// Discovery stopped at server.info=error, before the webhooks subscription.
+    void report_klippy_error_at_connect();
+
     /**
      * @brief Invoke an on_connected-style callback with exception safety.
      *
@@ -893,11 +896,12 @@ class MoonrakerClient : public hv::WebSocketClient, public IMoonrakerClient {
         std::atomic<SteadyTicks> started_at{0}; ///< 0 = not polling
         std::atomic<uint64_t> generation{0};    ///< Bumped on every start and stop
         std::atomic<bool> in_flight{false};
+        std::atomic<bool> for_discovery{false};
     };
     std::shared_ptr<KlippyStatePoll> klippy_state_poll_ = std::make_shared<KlippyStatePoll>();
     static constexpr int kKlippyStatePollMaxMs = 120000;
 
-    void start_klippy_state_poll();
+    void start_klippy_state_poll(bool for_discovery = false);
     void stop_klippy_state_poll(const char* why);
     /// One poll step: sends printer.info when a poll is active and none is in flight.
     void poll_klippy_state();

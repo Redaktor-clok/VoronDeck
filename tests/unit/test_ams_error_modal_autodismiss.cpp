@@ -34,6 +34,7 @@
 #include "../test_helpers/print_state_test_drivers.h"
 #include "../test_helpers/scoped_printer_discovery.h"
 #include "ams_backend_mock.h"
+#include "ams_error.h"
 #include "ams_state.h"
 #include "ams_types.h"
 #include "filament_accounting_controller.h"
@@ -395,10 +396,26 @@ TEST_CASE_METHOD(AmsErrorModalFixture,
 
 namespace {
 
-/// A plain mock backend (it does not switch the active spool itself) whose
+struct ReadOnlyLanes : AmsBackendMock {
+    using AmsBackendMock::AmsBackendMock;
+    AmsError apply_user_edit(int, const SlotInfo&, const helix::ams::Observation&) override {
+        return AmsErrorHelper::not_supported("Editing this lane");
+    }
+};
+
+struct ActiveSpoolApi {
+    explicit ActiveSpoolApi(MoonrakerAPIMock& api) {
+        AmsState::instance().set_moonraker_api(&api);
+    }
+    ~ActiveSpoolApi() {
+        AmsState::instance().set_moonraker_api(nullptr);
+    }
+};
+
+/// A mock backend (it does not switch the active spool itself) whose
 /// lanes 0 and 1 carry linked spools 42 and 43, lane 0 loaded.
 AmsBackendMock* install_linked_backend() {
-    auto mock = std::make_unique<AmsBackendMock>(4);
+    auto mock = std::make_unique<ReadOnlyLanes>(4);
     mock->set_operation_delay(0);
     REQUIRE(mock->start().success());
     for (int slot : {0, 1}) {
@@ -440,10 +457,41 @@ TEST_CASE_METHOD(AmsErrorModalFixture,
     // Opening the panel syncs the loaded lane's spool.
     CHECK(mock_client.spoolman_mock().get_mock_active_spool_id() == (spoollink ? 5 : 42));
 
-    // A lane change while the panel is open switches to that lane's spool.
-    lv_subject_set_int(AmsState::instance().get_current_slot_subject(), 1);
+    // While the panel is open, a real load should reach Spoolman only once.
+    ActiveSpoolApi binding(mock_api);
+    AmsState::instance().sync_from_backend();
     pump();
+    const int before = mock_client.call_count("server.spoolman.post_spool_id");
+    REQUIRE(backend->load_filament(1).success());
+    backend->wait_for_operation_thread();
+    AmsState::instance().sync_from_backend();
+    pump();
+    CHECK(lv_subject_get_int(AmsState::instance().get_current_slot_subject()) == 1);
     CHECK(mock_client.spoolman_mock().get_mock_active_spool_id() == (spoollink ? 5 : 43));
+    CHECK(mock_client.call_count("server.spoolman.post_spool_id") - before == (spoollink ? 0 : 1));
 
     teardown_panel(panel, obj);
+}
+
+TEST_CASE_METHOD(AmsErrorModalFixture, "Refusing an edit never switches or clears the active spool",
+                 "[ams][active_spool][commit]") {
+    MoonrakerClientMock mock_client;
+    MoonrakerAPIMock mock_api(mock_client, state());
+    auto* backend = install_linked_backend();
+    ActiveSpoolApi binding(mock_api);
+    auto& ams = AmsState::instance();
+    ams.sync_from_backend();
+    pump();
+    REQUIRE(backend->slot_is_actively_loaded(0));
+    const auto original = backend->get_slot_info(0);
+    auto edit = original;
+    edit.spoolman_id = GENERATE(0, 147);
+    mock_client.spoolman_mock().set_active_spool_id(42);
+    const int before = mock_client.call_count("server.spoolman.post_spool_id");
+    CHECK_FALSE(ams.commit_slot_edit(0, original, edit).success());
+    pump();
+    CHECK(mock_client.call_count("server.spoolman.post_spool_id") == before);
+    CHECK(mock_client.spoolman_mock().get_mock_active_spool_id() == 42);
+    ams.set_backend(nullptr);
+    pump();
 }

@@ -19,6 +19,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -31,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -1050,38 +1052,13 @@ std::unordered_map<int, FilamentSlotOverride> try_migrate_legacy(IMoonrakerAPI* 
     return migrated;
 }
 
-// Synchronous key-migration helper: rewrite our own stale "laneN" records to
-// the "T<n>" tool-key style. Called from load_blocking AFTER the parse loop,
-// gated on key_style_ == Tool.
-//
-// Unlike try_migrate_legacy this runs on a NON-EMPTY lane_data — that is
-// precisely when there is something to migrate. It reuses the already-fetched
-// namespace_doc (no extra GET); load_blocking only reaches here with
-// got_copy == true, so MR DB reachability is already proven, and the offline
-// cache-fallback branch returns before this point so a network blip never
-// attempts destructive key moves.
-//
-// Self-idempotent via the delete: once the stale laneN keys are gone, the next
-// boot sees only T<n> and this no-ops at the classify step. Classification:
-//   - key != format_lane_key(idx, Lane) -> not a key WE wrote, skip. Renaming a
-//     third party's arbitrary key would vandalize a shared namespace.
-//   - format_lane_key(idx, Tool) already present -> DROP the stale laneN only.
-//     Never POST laneN's body over T<n>: T<n> may be Mainsail's newer record,
-//     so overwriting it would regress data. The reader already picked T<n> as
-//     canonical for this slot, so the drop makes the DB agree with what we
-//     returned — migration is consistent with the reader by construction.
-//   - else -> MOVE: write T<n>, then delete laneN.
-//
-// Writes go in ascending slot order (test determinism), all-or-nothing: on ANY
-// write failure, warn and return WITHOUT deleting anything (including to_drop),
-// so an aborted migration stays atomic and trivially reasoned about.
-//
-// Lifetime: runs synchronously via shared_ptr<SyncState> + cv.wait_for, so it
-// completes before load_blocking returns. Delete callbacks capture backend_id
-// and key BY VALUE, never `this` (matches try_migrate_legacy).
+// On a successful namespace read migrate laneN to T<n> without replacing an
+// existing T<n>. Update the write target after each confirmed POST, even if a
+// later move fails. Delete stale keys only after all writes have succeeded.
 void try_migrate_lane_keys_to_tool_keys(IMoonrakerAPI* api, const std::string& backend_id,
                                         const nlohmann::json& namespace_doc,
-                                        std::chrono::milliseconds timeout) {
+                                        std::chrono::milliseconds timeout,
+                                        std::unordered_map<int, LaneDataRecord>& records) {
     if (!api || !namespace_doc.is_object())
         return;
 
@@ -1158,6 +1135,10 @@ void try_migrate_lane_keys_to_tool_keys(IMoonrakerAPI* api, const std::string& b
                          backend_id, tool_key);
             return; // abort WITHOUT deleting anything (incl. to_drop) — stays atomic
         }
+        if (auto slot = records.find(idx);
+            slot != records.end() && slot->second.key == lane_data_key) {
+            slot->second.key = tool_key;
+        }
     }
 
     // Step 4 — all writes succeeded; destination reachability is proven. Delete
@@ -1206,19 +1187,8 @@ parse_namespace_document(const nlohmann::json& namespace_doc, LaneKeyStyle key_s
     if (!namespace_doc.is_object())
         return records;
 
-    // Key-agnostic read with canonical-key duplicate reconciliation. The outer
-    // key is not a filter: Mainsail writes "T0", AFC "lane1", Happy Hare its
-    // own, so any well-formed lane record is taken and from_lane_data_record
-    // adjudicates. The inner "lane" field is the only gate.
-    //
-    // On duplicate slots (two writers under two keys) prefer the record whose
-    // key is canonical for OUR key style: first canonical wins, a canonical
-    // always beats a non-canonical, otherwise the incumbent stays. This is
-    // order-independent (no reliance on nlohmann's byte-sorted iteration),
-    // converges (load->save->load is a fixed point since save writes the
-    // canonical key), and agrees with Orca's alphabetical first-wins in every
-    // case that can occur. warn, not debug: two writers disagreeing about one
-    // slot is an ops signal.
+    // The inner lane identifies the slot, the outer key its write target.
+    // Prefer a canonical key on duplicates. Otherwise keep the first record.
     std::unordered_map<int, bool> canonical_seen; // slot idx -> incumbent was canonical
     for (auto it = namespace_doc.begin(); it != namespace_doc.end(); ++it) {
         const std::string& key = it.key();
@@ -1247,13 +1217,13 @@ parse_namespace_document(const nlohmann::json& namespace_doc, LaneKeyStyle key_s
         const bool canonical = (key == format_lane_key(idx, key_style));
         auto seen = canonical_seen.find(idx);
         if (seen == canonical_seen.end()) {
-            records[idx] = LaneDataRecord{std::move(parsed->second), it.value()};
+            records[idx] = LaneDataRecord{std::move(parsed->second), it.value(), key};
             canonical_seen[idx] = canonical;
         } else if (canonical && !seen->second) {
             spdlog::warn("[FilamentSlotOverrideStore:{}] duplicate lane_data records for slot {}; "
                          "preferring canonical key {}",
                          log_tag, idx, key);
-            records[idx] = LaneDataRecord{std::move(parsed->second), it.value()};
+            records[idx] = LaneDataRecord{std::move(parsed->second), it.value(), key};
             seen->second = true;
         } else {
             spdlog::warn("[FilamentSlotOverrideStore:{}] duplicate lane_data record for slot {} "
@@ -1306,20 +1276,26 @@ void FilamentSlotOverrideStore::reload_async(ReloadCallback cb,
     const LaneKeyStyle style = key_style_;
     const std::string id = backend_id_;
     const std::string ns = namespace_;
+    const auto deliver = [targets = targets_, read = targets_->begin_read(), style, id,
+                          cb](const nlohmann::json& value) {
+        auto records = parse_namespace_document(value, style, id);
+        targets->adopt(records, read);
+        cb(std::move(records));
+    };
     api_->database_get_namespace(
         namespace_,
-        [style, id, cb, on_failure](const nlohmann::json& value) {
+        [deliver, on_failure](const nlohmann::json& value) {
             if (!value.is_object()) {
                 if (on_failure) {
                     on_failure();
                 }
                 return;
             }
-            cb(parse_namespace_document(value, style, id));
+            deliver(value);
         },
-        [style, id, ns, cb, on_failure](const MoonrakerError& err) {
+        [deliver, id, ns, on_failure](const MoonrakerError& err) {
             if (is_absent_namespace(err)) {
-                cb(parse_namespace_document(nlohmann::json::object(), style, id));
+                deliver(nlohmann::json::object());
                 return;
             }
             spdlog::debug("[FilamentSlotOverrideStore:{}] reload of {} failed: {}", id, ns,
@@ -1333,6 +1309,7 @@ void FilamentSlotOverrideStore::reload_async(ReloadCallback cb,
 std::unordered_map<int, FilamentSlotOverride> FilamentSlotOverrideStore::load_blocking_impl() {
     std::unordered_map<int, FilamentSlotOverride> result;
     lane_data_records_.clear();
+    const auto read = targets_->begin_read();
     if (!api_)
         return result;
 
@@ -1553,7 +1530,9 @@ std::unordered_map<int, FilamentSlotOverride> FilamentSlotOverrideStore::load_bl
     // Tool-only). The returned `result` already reflects the canonical choice,
     // so the migration only reconciles the DB with what we return.
     if (key_style_ == LaneKeyStyle::Tool)
-        try_migrate_lane_keys_to_tool_keys(api_, backend_id_, received_copy, load_timeout_);
+        try_migrate_lane_keys_to_tool_keys(api_, backend_id_, received_copy, load_timeout_,
+                                           lane_data_records_);
+    targets_->adopt(lane_data_records_, read);
 
     // lane_data returned empty-but-reachable — the MR DB is authoritative
     // ("no overrides configured"). Before accepting that verdict, give the
@@ -1578,108 +1557,104 @@ std::unordered_map<int, FilamentSlotOverride> FilamentSlotOverrideStore::load_bl
     return result;
 }
 
+namespace {
+
+// Only retain an external writer's metadata for a positively identified spool.
+// Optional fields that our emitter omits must stay cleared, including legacy aliases.
+void carry_lane_metadata(const nlohmann::json& old, nlohmann::json& record) {
+    const int spool = helix::json_util::safe_int(old, "spool_id");
+    if (spool <= 0 || helix::json_util::safe_int(record, "spool_id") != spool)
+        return;
+
+    static constexpr std::array<std::string_view, 15> owned = {"lane",
+                                                               "color",
+                                                               "material",
+                                                               "vendor",
+                                                               "vendor_name",
+                                                               "spool",
+                                                               "spool_id",
+                                                               "scan_time",
+                                                               "bed_temp",
+                                                               "nozzle_temp",
+                                                               "spool_name",
+                                                               "name",
+                                                               "spoolman_vendor_id",
+                                                               "remaining_weight_g",
+                                                               "total_weight_g"};
+    for (const auto& [key, value] : old.items()) {
+        // Happy Hare uses a numeric filament_id. A string is an Orca preset.
+        if (key.rfind("helix_", 0) == 0 || key == "color_name" ||
+            (key == "filament_id" && value.is_string()) ||
+            std::find(owned.begin(), owned.end(), key) != owned.end())
+            continue;
+        if (!record.contains(key))
+            record[key] = value;
+    }
+}
+
+} // namespace
+
 void FilamentSlotOverrideStore::save_async(int slot_index, const FilamentSlotOverride& ovr,
                                            SaveCallback cb) {
-    if (!api_) {
-        if (cb)
-            cb(false, "no API");
-        return;
-    }
-    // Reject negative slot indices symmetrically with from_lane_data_record's
-    // rejection on load (matches OrcaSlicer's MoonrakerPrinterAgent.cpp:796).
-    if (slot_index < 0) {
-        if (cb)
-            cb(false, "invalid slot_index");
-        return;
-    }
-
-    // Stamp a fresh updated_at on a local copy. The caller's struct is NOT
-    // mutated — callers may keep their original value for UI echo, diff checks,
-    // or retry with deliberate preserved timestamps.
-    FilamentSlotOverride stamped = ovr;
-    stamped.updated_at = std::chrono::system_clock::now();
-
-    nlohmann::json record = to_lane_data_record(slot_index, stamped);
-
-    // Per-slot keys mean no read-modify-write: each slot is its own DB entry.
-    // Avoids racing concurrent edits on different slots.
-    const std::string key = format_lane_key(slot_index, key_style_);
-
-    // Lifetime safety: Moonraker's request tracker can fire the error callback
-    // well after save_async returns (default ~60s timeout). The store may be
-    // destroyed in the meantime (backend swap, reconnect). Do NOT capture
-    // `this` — only value-captured copies, which keep the lambda self-contained.
-    // cache_path_copy + stamped are captured into the success lambda so the
-    // cache write (write_cache_slot, a free function) runs with no `this`.
-    const std::string backend_id_copy = backend_id_;
-    const std::string cache_path_copy = cache_path();
-
-    api_->database_post_item(
-        namespace_, key, record,
-        [cb, cache_path_copy, backend_id_copy, slot_index, stamped]() {
-            // MR DB write succeeded — refresh our local read-cache. Errors in
-            // write_cache_slot are logged at warn and do NOT affect the user
-            // callback: the DB is the source of truth, and a cache write
-            // failure must not pretend the save failed.
-            write_cache_slot(cache_path_copy, backend_id_copy, slot_index, &stamped);
-            if (cb)
-                cb(true, "");
-        },
-        [cb, backend_id_copy, key](const MoonrakerError& err) {
-            // Save failures are user-visible (unlike namespace-missing on load,
-            // which we swallow at debug). Warn so ops can spot persistent save
-            // failures in the logs.
-            spdlog::warn("[FilamentSlotOverrideStore:{}] save failed for key {}: {}",
-                         backend_id_copy, key, err.message);
-            if (cb)
-                cb(false, err.message);
-        });
+    write_slot(slot_index, ovr, std::move(cb));
 }
 
 void FilamentSlotOverrideStore::clear_async(int slot_index, SaveCallback cb) {
-    if (!api_) {
+    write_slot(slot_index, std::nullopt, std::move(cb));
+}
+
+void FilamentSlotOverrideStore::write_slot(int slot, std::optional<FilamentSlotOverride> edit,
+                                           SaveCallback cb) {
+    if (!api_ || slot < 0) {
         if (cb)
-            cb(false, "no API");
+            cb(false, !api_ ? "no API" : "invalid slot_index");
         return;
     }
-    // Reject negative slot indices symmetrically with save_async and
-    // from_lane_data_record (matches OrcaSlicer's MoonrakerPrinterAgent.cpp:796).
-    if (slot_index < 0) {
+    nlohmann::json record;
+    if (edit) {
+        edit->updated_at = std::chrono::system_clock::now();
+        record = to_lane_data_record(slot, *edit);
+    }
+    std::string key = format_lane_key(slot, key_style_);
+    {
+        std::lock_guard<std::mutex> lock(targets_->mutex);
+        if (auto it = targets_->slots.find(slot); it != targets_->slots.end()) {
+            key = it->second.key;
+            if (edit)
+                carry_lane_metadata(it->second.wire, record);
+        }
+    }
+    // A dotted string addresses a nested Moonraker field, not a literal top-level key.
+    if (key.empty() || key.find('.') != std::string::npos) {
         if (cb)
-            cb(false, "invalid slot_index");
+            cb(false, "invalid lane key");
         return;
     }
-
-    const std::string key = format_lane_key(slot_index, key_style_);
-
-    // Lifetime safety mirrors save_async: Moonraker's request tracker can fire
-    // the error callback ~60s after this returns, well after the store may have
-    // been destroyed (backend swap, reconnect). Value-capture only; no `this`.
-    // cache_path_copy is captured into the success lambda so write_cache_slot
-    // (a free function) runs with no `this`.
-    const std::string backend_id_copy = backend_id_;
-    const std::string cache_path_copy = cache_path();
-
-    api_->database_delete_item(
-        namespace_, key,
-        [cb, cache_path_copy, backend_id_copy, slot_index]() {
-            // MR DB delete succeeded — erase the slot from our read-cache too.
-            // Passing nullptr is the documented "erase this slot" signal.
-            // Cache errors are logged at warn but never reported to cb: the DB
-            // is the source of truth and we don't lie about the clear result.
-            write_cache_slot(cache_path_copy, backend_id_copy, slot_index, nullptr);
-            if (cb)
-                cb(true, "");
-        },
-        [cb, backend_id_copy, key](const MoonrakerError& err) {
-            // Clear failures are user-visible — warn so ops can spot persistent
-            // failures in the logs. (Missing-key is mapped to success by the
-            // real api layer, so reaching this lambda means a real failure.)
-            spdlog::warn("[FilamentSlotOverrideStore:{}] clear failed for key {}: {}",
-                         backend_id_copy, key, err.message);
-            if (cb)
-                cb(false, err.message);
-        });
+    // Moonraker may reply after a backend swap. No callback captures the store.
+    auto done = [targets = targets_, path = cache_path(), id = backend_id_, slot, key, record, edit,
+                 cb]() {
+        {
+            std::lock_guard<std::mutex> lock(targets->mutex);
+            ++targets->revision;
+            if (edit)
+                targets->slots[slot] = {key, record};
+            else
+                targets->slots.erase(slot);
+        }
+        write_cache_slot(path, id, slot, edit ? &*edit : nullptr);
+        if (cb)
+            cb(true, "");
+    };
+    auto failed = [cb, id = backend_id_, key](const MoonrakerError& err) {
+        spdlog::warn("[FilamentSlotOverrideStore:{}] write failed for key {}: {}", id, key,
+                     err.message);
+        if (cb)
+            cb(false, err.message);
+    };
+    if (edit)
+        api_->database_post_item(namespace_, key, record, done, failed);
+    else
+        api_->database_delete_item(namespace_, key, done, failed);
 }
 
 // =============================================================================

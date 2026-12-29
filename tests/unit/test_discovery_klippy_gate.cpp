@@ -105,6 +105,62 @@ class HeldPrinterInfoClient : public TestDiscoveryClient {
 };
 } // namespace
 
+TEST_CASE("A Klippy error at connect is visible before printer.info supplies its reason",
+          "[discovery][klippy_gate]") {
+    LVGLTestFixture fixture;
+    auto& printer = get_printer_state();
+    printer.init_subjects(false);
+    auto drain = [] { helix::ui::UpdateQueue::instance().drain(); };
+    drain();
+    auto& network = printer.network_state();
+    printer.set_klippy_state_sync(helix::KlippyState::SHUTDOWN);
+    network.set_klippy_state_message("Old shutdown", helix::KlippyState::SHUTDOWN);
+    network.reset_klippy_state_freshness();
+    HeldPrinterInfoClient client;
+    client.set_klippy_state(MoonrakerClientMock::KlippyState::ERROR);
+    const bool restarting = GENERATE(false, true);
+    if (restarting) {
+        client.on_ws_message(
+            R"({"jsonrpc":"2.0","method":"notify_klippy_disconnected","params":[]})");
+    }
+    bool deferred = false;
+    client.discover_printer_real([] { FAIL("Discovery must not query printer objects"); },
+                                 [&](const std::string&) { deferred = true; });
+    drain();
+    CHECK(deferred);
+    CHECK(lv_subject_get_int(network.get_klippy_state_subject()) ==
+          static_cast<int>(helix::KlippyState::ERROR));
+    CHECK(network.get_klippy_fault_message().empty());
+    REQUIRE(client.held.size() == 1);
+    const json reply = {{"result", {{"state", "error"}, {"state_message", "Missing pin"}}}};
+    SECTION("late printer.info explains the current error") {
+        client.held.front().success(reply);
+        drain();
+        CHECK(network.get_klippy_fault_message() == "Missing pin");
+    }
+    SECTION("a new session rejects the old error") {
+        network.reset_klippy_state_freshness();
+        client.held.front().success(reply);
+        drain();
+        CHECK(network.get_klippy_fault_message().empty());
+    }
+    SECTION("a new discovery retires the old request on the same socket") {
+        if (restarting) {
+            client.on_ws_message(R"({"jsonrpc":"2.0","method":"notify_klippy_ready","params":[]})");
+        }
+        client.set_klippy_state(MoonrakerClientMock::KlippyState::READY);
+        client.discover_printer_real([] {}, [](const std::string&) {});
+        REQUIRE(client.held.size() == 2);
+        client.held.front().success(reply);
+        client.held.back().success({{"result", {{"state", "ready"}}}});
+        drain();
+        CHECK(lv_subject_get_int(network.get_klippy_state_subject()) ==
+              static_cast<int>(helix::KlippyState::READY));
+        CHECK(network.get_klippy_fault_message().empty());
+    }
+    network.reset_klippy_state_freshness();
+}
+
 TEST_CASE("Discovery survives a missing printer.info reply", "[discovery][printer_info_retry]") {
     LVGLTestFixture fixture;
     HeldPrinterInfoClient client;
