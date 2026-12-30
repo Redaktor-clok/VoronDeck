@@ -192,7 +192,12 @@ void AmsZoneOverviewOverlay::rebuild_rows() {
         slots_pool_.set_string(i, zone_slot_text(z, slot_noun));
 
         char reading[32] = {};
-        if (z.env.has_humidity) {
+        if (!z.env.has_temperature()) {
+            if (z.env.has_humidity)
+                snprintf(reading, sizeof(reading), "%.0f%%  --", z.env.humidity_pct);
+            else
+                snprintf(reading, sizeof(reading), "--");
+        } else if (z.env.has_humidity) {
             snprintf(reading, sizeof(reading),
                      "%.0f%%  %.0f\xC2\xB0"
                      "C",

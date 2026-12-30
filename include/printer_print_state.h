@@ -1157,6 +1157,8 @@ class PrinterPrintState {
     /// the first real value supersedes an estimate even when it is lower.
     void apply_layer_current(int layer, LayerSource kind, const char* source);
 
+    void update_layer_estimate();
+
     /// Hold the current display progress until the next print starts. Called on
     /// the transition into COMPLETE/CANCELLED/ERROR; completion pins 100 first.
     void freeze_progress_display(bool complete);
@@ -1241,13 +1243,13 @@ class PrinterPrintState {
     // carries virtual_sdcard). Reset per-print (motion belongs to the print).
     double last_gcode_z_mm_ = 0.0;
     bool have_gcode_z_ = false;
-    // print_stats.print_duration unrounded: the clock the Z-derived layer's
-    // dwell runs on. It is the printer's own print time, so it stands still
-    // while paused (a pause park never becomes a layer) and follows the mock's
-    // --sim-speed. Reset per-print.
+    // Per-print counters retain fractions lost in the integer display subjects.
     double print_clock_s_ = 0.0;
-    // A Z-derived layer waiting out kHeightLayerDwellSeconds. Reset per-print.
-    HeightLayerPending height_layer_pending_;
+    struct {
+        double file_progress = 0.0;
+        double filament_mm = 0.0;
+        HeightLayerTracker tracker;
+    } height_layer_pending_;
 
     // Print time tracking subjects (in seconds)
     lv_subject_t print_duration_{};      // Extrusion-only elapsed time (Moonraker print_duration)

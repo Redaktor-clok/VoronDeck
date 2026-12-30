@@ -103,3 +103,16 @@ TEST_CASE_METHOD(ConnectionRefreshFixture, "Print select: a reconnect lists agai
     drain();
     REQUIRE(listings() == 2);
 }
+
+TEST_CASE_METHOD(ConnectionRefreshFixture, "A new folder supersedes a pending listing only once",
+                 "[print_select][refresh][connection]") {
+    NavigationManager::instance().set_active(PanelId::PrintSelect);
+    REQUIRE(listings() == 1);
+    panel_->refresh_files();
+    CHECK(listings() == 1);
+    panel_->navigate_to_directory("parts");
+    CHECK(listings() == 2);
+    panel_->refresh_files();
+    CHECK(listings() == 2);
+    drain();
+}

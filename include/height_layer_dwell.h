@@ -7,59 +7,61 @@
  * @file height_layer_dwell.h
  * @brief When a layer number derived from commanded Z may be shown.
  *
- * Pure logic: no LVGL, no clock of its own. Commanded Z equals the layer
- * height only while the nozzle prints. A Z-hop lifts it several layers for the
- * length of a travel move (a 0.4mm hop over 0.13mm layers is three layers), so a
- * layer read straight off Z flips up and back on every travel. A new candidate
- * is therefore shown only once Z has held it for a dwell: longer than any travel
- * move, shorter than any printed layer.
+ * A macro may purge while parked but occupies one line in the file. A
+ * travel move advances the file without feeding filament. Require both
+ * counters to advance before accepting Z, even for the first layer.
  */
+
+#include <algorithm>
+#include <utility>
 
 namespace helix {
 
-/// How long commanded Z must hold a new layer before it is shown, in seconds of
-/// the caller's clock.
 inline constexpr double kHeightLayerDwellSeconds = 1.5;
 
-/// A derived layer waiting out the dwell.
-struct HeightLayerPending {
-    int layer = 0;        ///< 0 when nothing is pending
-    double since_s = 0.0; ///< clock reading when this candidate was first derived
+struct HeightLayerSample {
+    double clock_s = 0.0;
+    double file_progress = 0.0;
+    double filament_mm = 0.0;
+    int layer = 0;
 };
 
-struct HeightLayerDecision {
-    int show = 0;               ///< the layer to display
-    HeightLayerPending pending; ///< state to pass to the next call
-};
+struct HeightLayerTracker {
+    HeightLayerSample last;
+    int candidate = 0;
+    double since_s = 0.0;
 
-/**
- * @brief Debounce one Z-derived layer reading.
- *
- * @param first     no Z-derived layer has been shown this print; it applies at once
- * @param shown     the layer currently displayed
- * @param candidate the layer commanded Z derives now
- * @param pending   the state the previous call returned
- * @param now_s     the caller's clock, monotonic within a print
- * @param dwell_s   how long a candidate must hold before it is shown
- *
- * A candidate equal to the shown layer cancels anything pending, so a hop that
- * lands back where it took off leaves no trace. A candidate that changes before
- * the dwell ends restarts it, so the layer reached after a hop's descent waits
- * the full dwell from the moment Z settled on it.
- */
-[[nodiscard]] inline HeightLayerDecision
-decide_height_layer(bool first, int shown, int candidate, HeightLayerPending pending, double now_s,
-                    double dwell_s = kHeightLayerDwellSeconds) {
-    if (first || candidate == shown) {
-        return {candidate, {}};
+    /// Zero means no Z-derived layer yet. A lift raises Z, so use the lower
+    /// endpoint of a printing interval. Keep the lowest candidate throughout
+    /// the dwell so a continuously rising spiral vase also advances.
+    [[nodiscard]] int track(HeightLayerSample now, int shown) {
+        if (now.clock_s == last.clock_s) {
+            return shown; // another delta for the same print_stats sample
+        }
+        const auto before = std::exchange(last, now);
+        if (!before.layer || now.clock_s < before.clock_s) {
+            candidate = 0;
+            return shown;
+        }
+        if (now.file_progress <= before.file_progress || now.filament_mm <= before.filament_mm) {
+            return shown;
+        }
+        const int layer = std::min(before.layer, now.layer);
+        if (layer == shown) {
+            candidate = 0;
+            return shown;
+        }
+        if (!candidate) {
+            candidate = layer;
+            since_s = now.clock_s;
+            return shown;
+        }
+        candidate = std::min(candidate, layer);
+        if (now.clock_s - since_s < kHeightLayerDwellSeconds) {
+            return shown;
+        }
+        return std::exchange(candidate, 0);
     }
-    if (candidate != pending.layer) {
-        return {shown, {candidate, now_s}};
-    }
-    if (now_s - pending.since_s >= dwell_s) {
-        return {candidate, {}};
-    }
-    return {shown, pending};
-}
+};
 
 } // namespace helix

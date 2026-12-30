@@ -555,6 +555,9 @@ void PrintSelectPanel::setup(lv_obj_t* panel, lv_obj_t* parent_screen) {
                           panel->get_name(), c->files.size());
 
             panel->refresh_guard_.release();
+            if (panel->file_poll_timer_) {
+                lv_timer_set_period(panel->file_poll_timer_, kFilePollIntervalMs);
+            }
 
             // Snapshot previous file list (filename + modified time, in sorted
             // order) before replacing — used to skip repopulation when nothing
@@ -700,6 +703,9 @@ void PrintSelectPanel::setup(lv_obj_t* panel, lv_obj_t* parent_screen) {
             LOG_ERROR_INTERNAL("[{}] File list refresh error: {}", self->get_name(), error);
             token.defer([self, error]() {
                 self->refresh_guard_.release();
+                if (self->file_poll_timer_) {
+                    lv_timer_set_period(self->file_poll_timer_, kRetryPollIntervalMs);
+                }
                 if (dir_error_should_reset_to_root(error, self->path_navigator_.is_at_root())) {
                     // The current directory no longer exists on the server (e.g. a
                     // FlashForge path-doubling artifact). Retrying it would wedge the
@@ -1040,7 +1046,7 @@ void PrintSelectPanel::refresh_files(bool force) {
         return;
     }
 
-    const auto acquire = refresh_guard_.try_acquire(force);
+    const auto acquire = refresh_guard_.try_acquire(force || requested_path_ != current_path_);
     if (acquire == helix::InFlightGuard::AcquireResult::Skipped) {
         spdlog::debug("[{}] refresh_files() skipped: previous request still in-flight", get_name());
         return;
@@ -1053,8 +1059,7 @@ void PrintSelectPanel::refresh_files(bool force) {
                      get_name(), refresh_guard_.stuck_threshold().count());
     }
 
-    // The listing coming back may order the files differently: a read under
-    // way would answer for a card that has moved.
+    // A reordered listing would make a pending read target a different card.
     cancel_archive_reads();
 
     spdlog::trace("[{}] refresh_files() called for path='{}', existing_count={}{}", get_name(),
@@ -1062,6 +1067,7 @@ void PrintSelectPanel::refresh_files(bool force) {
                   force ? " (forced)" : "");
 
     // Delegate to file provider - callbacks set in setup() will handle the results
+    requested_path_ = current_path_;
     file_provider_->refresh_files(current_path_, file_list_);
 }
 

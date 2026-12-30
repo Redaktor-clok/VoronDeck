@@ -333,19 +333,25 @@ TEST_CASE("parse_disk_usage reads the get_directory disk_usage block in whole MB
 TEST_CASE("disk reads go out only with a consumer, and not while one is recent", "[performance]") {
     using helix::perf::MoonrakerPerformanceSource;
     using std::chrono::seconds;
-    const auto due = MoonrakerPerformanceSource::disk_read_due;
+    using Source = MoonrakerPerformanceSource;
     constexpr auto kInterval = MoonrakerPerformanceSource::kDiskPollInterval;
 
     // No consumer, no request, whatever else is true.
-    CHECK_FALSE(due(false, false, seconds(1000), true));
-    CHECK_FALSE(due(false, false, seconds(1000), false));
+    CHECK_FALSE(Source::disk_read_due(false, false, seconds(1000), true));
+    CHECK_FALSE(Source::disk_read_due(false, false, seconds(1000), false));
     // A consumer: due once the interval has passed, or at once when forced.
-    CHECK(due(true, false, kInterval, false));
-    CHECK_FALSE(due(true, false, kInterval - seconds(1), false));
-    CHECK(due(true, false, seconds(0), true));
-    // An unanswered request blocks a repeat until the interval, even forced.
-    CHECK_FALSE(due(true, true, seconds(5), true));
-    CHECK(due(true, true, kInterval, false));
+    CHECK(Source::disk_read_due(true, false, kInterval, false));
+    CHECK_FALSE(Source::disk_read_due(true, false, kInterval - seconds(1), false));
+    CHECK(Source::disk_read_due(true, false, seconds(0), true));
+    // Never stack another read while waiting for an answer or disconnection.
+    CHECK_FALSE(Source::disk_read_due(true, true, seconds(5), true));
+    CHECK_FALSE(Source::disk_read_due(true, true, kInterval, false));
+    CHECK_FALSE(Source::disk_read_due(true, true, kInterval * 8, true));
+    CHECK_FALSE(Source::disk_read_due(true, false, kInterval, false, 1));
+    CHECK(Source::disk_read_due(true, false, kInterval * 2, false, 1));
+    CHECK_FALSE(Source::disk_read_due(true, false, kInterval * 7, false, 3));
+    CHECK(Source::disk_read_due(true, false, kInterval * 8, false, 12));
+    CHECK(Source::disk_read_due(true, false, seconds(0), true, 3));
 }
 
 TEST_CASE("three misses in a row clear the disk figure, a hit restarts the count",

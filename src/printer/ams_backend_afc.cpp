@@ -1320,11 +1320,18 @@ void AmsBackendAfc::handle_status(const nlohmann::json& params) {
         // buffer in the first frame resolved against the synthetic single unit
         // initialize_slots() creates, and a five-unit rig put all five buffers on
         // unit 0 (bundle XGVDYEB5).
+        bool units_updated = false;
         for (auto& unit_info : unit_infos_) {
             if (auto it = frame.units.find(unit_info.klipper_key); it != frame.units.end()) {
                 apply_unit_object(unit_info, it->second);
+                units_updated = true;
                 state_changed = true;
             }
+        }
+        // Wait for the complete frame. A partial layout drops the other lanes' slot data.
+        if (units_updated && std::all_of(unit_infos_.begin(), unit_infos_.end(),
+                                         [](const auto& unit) { return !unit.lanes.empty(); })) {
+            rebuild_unit_map_from_klipper();
         }
 
         // Parse AFC_buffer objects for buffer health and fault data
@@ -1967,11 +1974,18 @@ void AmsBackendAfc::apply_afc_state(const afc::StateDelta& afc, std::string& def
     }
 
     if (afc.units) {
-        // Capture unit-to-lane mapping for multi-unit reorganization
+        // AFC.units can change without another status frame for an unchanged unit.
         unit_lane_map_ = afc.units->lane_map;
+        auto previous = std::move(unit_infos_);
         unit_infos_.clear();
         for (const auto& ref : afc.units->refs) {
             AfcUnitInfo info;
+            auto prior = std::find_if(previous.begin(), previous.end(), [&](const auto& unit) {
+                return unit.klipper_key == ref.klipper_key;
+            });
+            if (prior != previous.end()) {
+                info = std::move(*prior);
+            }
             info.type = ref.type;
             info.name = ref.name;
             info.klipper_key = ref.klipper_key;
@@ -2246,6 +2260,9 @@ void AmsBackendAfc::apply_lane_status(int slot_index, const std::string& lane_na
     if (data.loaded_to_hub) {
         sensors.loaded_to_hub = *data.loaded_to_hub;
     }
+    if (data.tool_loaded) {
+        sensors.tool_loaded = *data.tool_loaded;
+    }
     if (data.buffer_status) {
         sensors.buffer_status = *data.buffer_status;
     }
@@ -2386,12 +2403,10 @@ void AmsBackendAfc::apply_lane_status(int slot_index, const std::string& lane_na
     // lane's prior state, and slot.status is that state until rewritten.
     const SlotStatus status_at_frame_start = slot.status;
 
-    // Only recompute status when the frame says something about presence.
-    // Partial updates (e.g., weight-only) must not regress the slot from
-    // LOADED to AVAILABLE by defaulting tool_loaded to false.
+    // A status-only "Loaded" update does not clear a seated lane.
     if (data.presence_reading) {
-        slot.status = afc::lane_slot_status(data.tool_loaded.value_or(false),
-                                            data.status.value_or(""), sensors.prep, sensors.load);
+        slot.status = afc::lane_slot_status(sensors.tool_loaded, data.status.value_or(""),
+                                            sensors.prep, sensors.load);
     }
 
     // Spool-id re-assert (#1289): fire once on the empty -> loaded edge.
@@ -3041,25 +3056,6 @@ void AmsBackendAfc::apply_unit_object(AfcUnitInfo& unit_info, const afc::UnitObj
                   unit_info.klipper_key, unit_info.lanes.size(), unit_info.extruders.size(),
                   unit_info.hubs.size(), unit_info.buffers.size(),
                   path_topology_to_string(unit_info.topology));
-
-    // Reorganize only when ALL known units have lane data.
-    // Triggering early (e.g., >=2) causes the slot registry rebuild to consume
-    // stashed lane data before all units are accounted for, resulting in the
-    // last-processed unit getting empty/default slot values.
-    int units_with_lanes = 0;
-    for (const auto& ui : unit_infos_) {
-        if (!ui.lanes.empty()) {
-            units_with_lanes++;
-        }
-    }
-    if (units_with_lanes == static_cast<int>(unit_infos_.size())) {
-        spdlog::debug("[AMS AFC] All {}/{} units have lane data, triggering reorganize",
-                      units_with_lanes, unit_infos_.size());
-        rebuild_unit_map_from_klipper();
-    } else {
-        spdlog::debug("[AMS AFC] Waiting for unit data: {}/{} units have lanes", units_with_lanes,
-                      unit_infos_.size());
-    }
 }
 
 void AmsBackendAfc::rebuild_unit_map_from_klipper() {
@@ -4470,23 +4466,19 @@ AmsError AmsBackendAfc::do_unload_filament(int slot_index) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
 
-        if (!system_info_.filament_loaded) {
+        // The active head can be empty while a parked head holds the requested lane.
+        const auto* entry = slots_.get(slot_index);
+        if (!system_info_.filament_loaded && (!entry || entry->info.status != SlotStatus::LOADED)) {
             return AmsErrorHelper::not_loaded();
         }
 
-        // Resolve the requested lane so AFC unloads THAT lane, picking up its
-        // tool first if it isn't the one on the shuttle (#999). slot_index < 0
-        // (the default) means "unload whatever is loaded" and leaves lane_name
-        // empty; an out-of-range index resolves to "" too, falling back to the
-        // active-lane unload.
-        lane_name = slots_.name_of(slot_index);
+        // Without a matching slot (including bypass), unload the active lane.
+        if (entry) {
+            lane_name = entry->backend_name;
+        }
     }
 
-    // TOOL_UNLOAD [LANE=<lane>]: with LANE, AFC selects that lane's tool and
-    // unloads it from the toolhead; without it, AFC unloads the active lane.
-    // The lane parameter subsumes the toolchanger case, so we no longer branch
-    // to AFC_UNSELECT_TOOL (which parked the active tool while ignoring the
-    // requested lane).
+    // With LANE, AFC picks up the requested tool before unloading (#999).
     std::string cmd = "TOOL_UNLOAD";
     if (!lane_name.empty()) {
         cmd += " LANE=" + lane_name;
@@ -5040,6 +5032,10 @@ void AmsBackendAfc::on_lane_unload_done() {
 void AmsBackendAfc::on_klipper_restarted() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        lane_sensors_.clear();
+        for (auto& unit : unit_infos_) {
+            unit.lanes.clear();
+        }
         pending_dispatch_action_.reset();
         ++dispatch_generation_;
     }

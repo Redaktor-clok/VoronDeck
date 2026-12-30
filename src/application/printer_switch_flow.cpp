@@ -412,6 +412,9 @@ void PrinterSwitchFlow::cancel_add_printer_wizard() {
         "[PrinterSwitchFlow] Cancelling add-printer wizard — removing '{}', restoring '{}'",
         failed_id, restore_id);
 
+    // Cleanup can persist the step's picks. Run it before restoring the old printer
+    // and before the restart drains callbacks against deleted widgets.
+    helix::wizard::cleanup_shown_step();
     m_config->remove_printer(failed_id);
     m_config->set_active_printer(restore_id);
     // The abandoned entry is gone, so the fallback and crash run return to what they were

@@ -54,6 +54,11 @@ void ui_wizard_init_subjects();
  */
 void ui_wizard_deinit_subjects();
 
+namespace helix::wizard {
+/// Expire the displayed step's pending work before abandoning its printer.
+void cleanup_shown_step();
+} // namespace helix::wizard
+
 // The live first-run root is screen content, not a navigation-stack overlay.
 bool ui_wizard_is_container(const lv_obj_t* obj);
 

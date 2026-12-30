@@ -915,13 +915,10 @@ class PrintSelectPanel : public PanelBase {
     // Periodic polling timer for file list (fallback when WebSocket notifications are missed)
     lv_timer_t* file_poll_timer_ = nullptr;
     static constexpr uint32_t kFilePollIntervalMs = 5000; ///< 5s polling fallback
-    /// Single-flight guard for overlapping get_directory RPCs, with a 30s
-    /// self-heal: if a response is silently lost the flag would otherwise wedge
-    /// forever and the panel would stop refreshing. The threshold sits between
-    /// worst-case slow embedded responses (K1C ~5-8s on large dirs) and the RPC
-    /// layer's 60s ceiling (which normally clears the flag via the error
-    /// callback; this is the panel-level safety net). See in_flight_guard.h.
-    helix::InFlightGuard refresh_guard_{std::chrono::milliseconds(30000)};
+    static constexpr uint32_t kRetryPollIntervalMs = 60000;
+    /// Do not overlap a slow listing with itself before the 60s RPC timeout.
+    helix::InFlightGuard refresh_guard_{std::chrono::milliseconds(75000)};
+    std::string requested_path_;
 
     // Virtualized view modules (extracted for maintainability)
     std::unique_ptr<helix::ui::PrintSelectCardView> card_view_;

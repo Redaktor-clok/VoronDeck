@@ -1193,9 +1193,11 @@ void InputShaperPanel::on_calibration_result(const InputShaperResult& result) {
             5000);
     }
 
-    // If Calibrate All and this was X, store result and continue to Y
+    // Both the result chart and the residual comparison use this same copy.
+    auto& stored = (result.axis == 'X') ? x_result_ : y_result_;
+    stored = result;
+    calibration::realign_shaper_curves(stored.freq_response, stored.shaper_curves);
     if (calibrate_all_mode_ && result.axis == 'X') {
-        x_result_ = result;
         continue_calibrate_all_y();
         return;
     }
@@ -1224,19 +1226,11 @@ void InputShaperPanel::on_calibration_result(const InputShaperResult& result) {
     lv_subject_set_int(&is_results_has_x_, 0);
     lv_subject_set_int(&is_results_has_y_, 0);
 
-    // Keep the per-axis result: the chart chips resolve their selection against
-    // all_shapers, which only lives on the result object.
-    if (result.axis == 'X') {
-        x_result_ = result;
-    } else {
-        y_result_ = result;
-    }
-
     // Populate per-axis result cards
     if (was_calibrate_all && x_result_.is_valid()) {
         populate_axis_result('X', x_result_);
     }
-    populate_axis_result(result.axis, result);
+    populate_axis_result(result.axis, stored);
 
     set_state(State::RESULTS);
 }
@@ -1460,15 +1454,13 @@ void InputShaperPanel::update_axis_display(char axis, const std::string& shaper_
 
 void InputShaperPanel::refresh_axis_display(char axis) {
     const InputShaperResult& res = (axis == 'X') ? x_result_ : y_result_;
-    const auto& chart_data = (axis == 'X') ? x_chart_ : y_chart_;
 
     if (!res.is_valid()) {
         spdlog::debug("[InputShaper] {} axis: no stored result, leaving result card as-is", axis);
         return;
     }
 
-    const helix::calibration::SelectedShaper sel = helix::calibration::resolve_selected_shaper(
-        res, chart_data.shaper_curves, chart_data.selected_shaper);
+    const auto sel = selected_shaper_for(axis);
 
     if (!sel.metrics_known) {
         // CSV curve with no console counterpart: show what the curve knows and
@@ -1479,6 +1471,7 @@ void InputShaperPanel::refresh_axis_display(char axis) {
     }
 
     update_axis_display(axis, sel.type, sel.frequency, sel.vibrations, sel.max_accel);
+    populate_axis_delta(axis, res, sel);
 }
 
 helix::calibration::SelectedShaper InputShaperPanel::selected_shaper_for(char axis) const {
@@ -1505,9 +1498,6 @@ bool InputShaperPanel::resolve_shaper_for_apply(char axis, std::string& out_type
 }
 
 void InputShaperPanel::populate_axis_result(char axis, const InputShaperResult& result) {
-    update_axis_display(axis, result.shaper_type, result.shaper_freq, result.vibrations,
-                        result.max_accel);
-
     // The firmware-overwrite warning lives on the X card; the flag is set when
     // the Y result carrying the copy marker arrives (Calibrate All populates X
     // just before Y, so the row is already built when this flips it visible).
@@ -1568,18 +1558,17 @@ void InputShaperPanel::populate_axis_result(char axis, const InputShaperResult& 
     spdlog::debug("[InputShaper] Populated {} axis comparison table with {} shapers", axis,
                   result.all_shapers.size());
 
-    // Live-before delta rows and residual verdict
-    populate_axis_delta(axis, result);
-
-    // Populate frequency response chart if data available
+    // Resolve the initial selection exactly as on a later chip change.
     populate_chart(axis, result);
+    refresh_axis_display(axis);
 }
 
 // ============================================================================
 // LIVE-BEFORE DELTA ROWS
 // ============================================================================
 
-void InputShaperPanel::populate_axis_delta(char axis, const InputShaperResult& result) {
+void InputShaperPanel::populate_axis_delta(char axis, const InputShaperResult& result,
+                                           const calibration::SelectedShaper& selected) {
     auto& delta_subject = (axis == 'X') ? is_x_delta_text_ : is_y_delta_text_;
     auto& delta_buf = (axis == 'X') ? is_x_delta_buf_ : is_y_delta_buf_;
     auto& has_delta = (axis == 'X') ? is_x_has_delta_ : is_y_has_delta_;
@@ -1603,8 +1592,7 @@ void InputShaperPanel::populate_axis_delta(char axis, const InputShaperResult& r
     snprintf(was_buf, sizeof(was_buf), "%s @ %.1f Hz", old_type.c_str(), old_freq);
 
     char new_buf[32];
-    snprintf(new_buf, sizeof(new_buf), "%s @ %.1f Hz", result.shaper_type.c_str(),
-             result.shaper_freq);
+    snprintf(new_buf, sizeof(new_buf), "%s @ %.1f Hz", selected.type.c_str(), selected.frequency);
     snprintf(delta_buf, sizeof(delta_buf), "%s -> %s", was_buf, new_buf);
     lv_subject_copy_string(&delta_subject, delta_buf);
     lv_subject_set_int(&has_delta, 1);
@@ -1638,7 +1626,8 @@ void InputShaperPanel::populate_axis_delta(char axis, const InputShaperResult& r
     // contributes nothing to the verdict either way.
     std::vector<double> new_curve;
     for (const auto& curve : result.shaper_curves) {
-        if (curve.name == result.shaper_type && curve.values.size() == psd.size()) {
+        if (text_io::equals_ignore_case(curve.name, selected.type) &&
+            curve.values.size() == psd.size()) {
             new_curve.reserve(psd.size());
             for (size_t i = 0; i < psd.size(); i++) {
                 new_curve.push_back(psd[i] > 0.0f ? static_cast<double>(curve.values[i]) / psd[i]
@@ -1648,9 +1637,9 @@ void InputShaperPanel::populate_axis_delta(char axis, const InputShaperResult& r
         }
     }
     if (new_curve.empty()) {
-        new_curve = calibration::shaper_transfer_curve(
-            result.shaper_type, static_cast<double>(result.shaper_freq),
-            calibration::kShaperDefaultDampingRatio, bins);
+        new_curve =
+            calibration::shaper_transfer_curve(text_io::to_lower(selected.type), selected.frequency,
+                                               calibration::kShaperDefaultDampingRatio, bins);
     }
     const double residual_new = calibration::residual_vibration_percent(psd, new_curve);
     if (residual_new < 0.0) {

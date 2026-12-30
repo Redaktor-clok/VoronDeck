@@ -14,6 +14,8 @@
 
 #include "shaper_response.h"
 
+#include "text_io.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -208,6 +210,58 @@ double residual_vibration_percent(const std::vector<double>& psd,
         return -1.0;
     }
     return residual / total * 100.0;
+}
+
+void realign_shaper_curves(const std::vector<std::pair<float, float>>& freq_response,
+                           std::vector<ShaperResponseCurve>& curves) {
+    // Some Klipper CSVs pair a 0.2 Hz fit grid with ~1.5 Hz measurement rows.
+    // Near the tuned frequency the transfer should dip well below 0.2. A
+    // distant bin or a zero-PSD row cannot establish that the notch is missing.
+    const auto ported = [](const ShaperResponseCurve& curve) {
+        return taps_for(text_io::to_lower(curve.name), 1.0, kShaperDefaultDampingRatio).count > 0;
+    };
+    const bool have_model = std::any_of(curves.begin(), curves.end(), ported);
+    const auto misses_notch = [&](const ShaperResponseCurve& curve) {
+        if (have_model && !ported(curve)) {
+            return false;
+        }
+        float nearest = curve.frequency * 0.1f;
+        float transfer = 0.0f;
+        for (size_t i = 0; i < std::min(freq_response.size(), curve.values.size()); ++i) {
+            const auto& [hz, psd] = freq_response[i];
+            const float distance = std::abs(hz - curve.frequency);
+            if (psd > 0.0f && distance < nearest) {
+                nearest = distance;
+                transfer = curve.values[i] / psd;
+            }
+        }
+        return transfer > 0.2f;
+    };
+    if (std::none_of(curves.begin(), curves.end(), misses_notch)) {
+        return;
+    }
+
+    // The writer uses the same grid for every column. Rebuild the whole set
+    // on the measured bins and omit curves we cannot reconstruct.
+    std::vector<double> bins;
+    bins.reserve(freq_response.size());
+    for (const auto& bin : freq_response) {
+        bins.push_back(bin.first);
+    }
+    std::vector<ShaperResponseCurve> rebuilt;
+    for (auto& curve : curves) {
+        const auto transfer = shaper_transfer_curve(text_io::to_lower(curve.name), curve.frequency,
+                                                    kShaperDefaultDampingRatio, bins);
+        if (transfer.empty()) {
+            continue;
+        }
+        curve.values.resize(bins.size());
+        for (size_t i = 0; i < bins.size(); ++i) {
+            curve.values[i] = static_cast<float>(transfer[i] * freq_response[i].second);
+        }
+        rebuilt.push_back(std::move(curve));
+    }
+    curves = std::move(rebuilt);
 }
 
 } // namespace calibration

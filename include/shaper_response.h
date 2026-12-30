@@ -16,7 +16,10 @@
 
 #pragma once
 
+#include "calibration_types.h"
+
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace helix {
@@ -64,6 +67,11 @@ std::vector<double> shaper_transfer_curve(const std::string& shaper_type, double
  */
 double residual_vibration_percent(const std::vector<double>& psd,
                                   const std::vector<double>& transfer_curve);
+
+/// Repair fitted PSD columns sampled on a different grid from the measured bins.
+/// Preserve aligned firmware data, including curves without a local tap model.
+void realign_shaper_curves(const std::vector<std::pair<float, float>>& freq_response,
+                           std::vector<ShaperResponseCurve>& curves);
 
 } // namespace calibration
 } // namespace helix

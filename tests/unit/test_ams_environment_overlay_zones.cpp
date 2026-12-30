@@ -71,6 +71,10 @@ TEST_CASE_METHOD(XMLTestFixture, "Switching zones does not rebuild the detail wi
     reset_overlay_singleton();
     auto zones = capped_rig_zones();
     REQUIRE(zones.size() == 2);
+    zones[0].env.temperature_c = zones[0].dryer.current_temp_c = 0;
+    zones[1].env.temperature_c = 0;
+    zones[1].dryer.current_temp_c = 32;
+    zones[1].dryer.active = false;
 
     auto& overlay = get_ams_environment_overlay();
     overlay.show_zone(lv_screen_active(), zones, 0, true);
@@ -87,8 +91,12 @@ TEST_CASE_METHOD(XMLTestFixture, "Switching zones does not rebuild the detail wi
     lv_subject_t* humidity = lv_xml_get_subject(nullptr, "ams_env_overlay_humidity_text");
     REQUIRE(humidity != nullptr);
     const std::string shown_first = lv_subject_get_string(humidity);
+    auto* temperature = lv_xml_get_subject(nullptr, "ams_env_overlay_temp_text");
+    REQUIRE(temperature != nullptr);
+    CHECK(std::string(lv_subject_get_string(temperature)) == "--");
 
     overlay.select_zone(1);
+    CHECK(std::string(lv_subject_get_string(temperature)) == "32°C");
 
     CHECK(overlay.selected_zone_index() == 1);
     // Same object, same children: a switch re-publishes, it does not rebuild.

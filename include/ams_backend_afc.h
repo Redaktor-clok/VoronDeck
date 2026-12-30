@@ -62,16 +62,14 @@ class AfcTestAccess;
 /**
  * @brief Per-lane sensor readings straight from AFC's status lanes section
  *
- * Kept beside the registry slots rather than inside SlotEntry so the registry
- * stays free of any one backend's sensor vocabulary: what a lane reports is
- * AFC's business, and a backend with no status LED should not carry a field
- * for one. Keyed by lane name, which is what the registry itself preserves
- * slots by across a reorganize, so readings travel with their lane.
+ * Keyed by lane name so readings survive slot reorganization. Moonraker
+ * sends only changed fields, so each reading holds until explicitly updated.
  */
 struct AfcLaneSensors {
     bool prep = false;               ///< <lane>_prep optical sensor
     bool load = false;               ///< <lane>_load optical sensor
     bool loaded_to_hub = false;      ///< Latched at prep; cannot distinguish hub from prepped-once
+    bool tool_loaded = false;        ///< Filament seated in this lane's toolhead
     bool has_selector = false;       ///< Whether `selector` was ever seen (HTLF, QuattroBox only)
     bool selector = false;           ///< Physical selector position sensor
     std::string buffer_status;       ///< Lane's buffer state (advance/trailing endstop wording)
@@ -1092,8 +1090,7 @@ class AmsBackendAfc : public AmsSubscriptionBackend {
     /**
      * @brief Apply a unit-level Klipper object (AFC_BoxTurtle, AFC_OpenAMS)
      *
-     * Stores its lanes, extruders, hubs and buffers, re-derives the unit's
-     * topology, and reorganizes once every unit has lanes.
+     * Updates the unit's topology before the frame's slot reorganization.
      */
     void apply_unit_object(AfcUnitInfo& unit_info, const afc::UnitObjectDelta& data);
 

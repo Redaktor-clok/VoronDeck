@@ -792,113 +792,111 @@ TEST_CASE("A pre-print step the printer reports holds the first-extrusion fallba
 // ============================================================================
 // Z-height current-layer derivation (issue kostake#4542)
 //
-// For printers whose slicer never reports a layer number (no
-// print_stats.info.current_layer, no virtual_sdcard.layer — printer_reports_layers
-// stays false), HelixScreen used to fall back straight to a progress-fraction
-// estimate round(progress% * total). Progress is byte/time based and drifts high
-// early in a print: at 12% of 75 layers it yields ~9 while the true layer is 5.
-//
-// The fix inserts a Z-height derivation tier between the real-layer sources and
-// the progress estimate. When slice geometry (layer_height) is known and a
-// commanded Z is available, the layer is derived as
-//   round((z - first_layer_height) / layer_height) + 1, clamped [1, total].
-// This matches Mainsail/Fluidd. It remains an ESTIMATE: has_real_layer_data and
-// printer_reports_layers stay false (the UI "~" prefix honestly signals derived).
-// ============================================================================
-
-TEST_CASE("Layer tracking: Z-height derivation for non-reporting slicer",
-          "[layer_tracking][zheight]") {
-    lv_init_safe();
-
+// A printer without slicer layer reports. Keep the fractional motion that
+// would disappear if rounded to integer percentages or whole mm.
+namespace {
+struct LayerRun {
     PrinterState& state = get_printer_state();
-    PrinterStateTestAccess::reset(state);
-    state.init_subjects(false);
+    double clock_s = 1.0, progress = 0.12, filament = 0.0;
 
-    // Non-reporting printer: state=printing, no layer field anywhere.
-    // print_duration > 0 marks real printing (past PRINT_START) so the Z-height
-    // derivation tier is allowed to run.
-    state.update_from_status({{"print_stats", {{"state", "printing"}, {"print_duration", 120}}}});
-    state.print_state().set_print_layer_total(75);
-    state.print_state().set_print_layer_heights(0.2, 0.2);
-    UpdateQueueTestAccess::drain(helix::ui::UpdateQueue::instance());
+    LayerRun() {
+        lv_init_safe();
+        PrinterStateTestAccess::reset(state);
+        state.init_subjects(false);
+    }
 
-    SECTION("kostake#4542: derives 5 from Z, not 9 from progress fraction") {
-        // 12% progress of 75 layers = 9 via progress estimate; Z=1.0mm with
-        // 0.2mm layers = round((1.0-0.2)/0.2)+1 = round(4)+1 = 5.
-        json status = {{"virtual_sdcard", {{"progress", 0.12}}},
-                       {"gcode_move", {{"gcode_position", {10.0, 10.0, 1.0, 0.0}}}}};
-        state.update_from_status(status);
+    void slice(int total = 75, double height = 0.2) {
+        state.print_state().set_print_layer_total(total);
+        state.print_state().set_print_layer_heights(height, height);
+        UpdateQueueTestAccess::drain(UpdateQueue::instance());
+    }
 
-        REQUIRE(lv_subject_get_int(state.print_state().get_print_layer_current_subject()) == 5);
-        // Not a slicer-reported field (pre-print gate must stay unaffected)...
+    int run(double seconds, double z, bool moving = true, bool feeding = true) {
+        for (const double end = clock_s + seconds; clock_s < end;) {
+            clock_s += 0.25;
+            progress += moving ? 0.0001 : 0;
+            filament += feeding ? 0.03 : 0;
+            state.update_from_status(
+                {{"print_stats", {{"print_duration", clock_s}, {"filament_used", filament}}},
+                 {"virtual_sdcard", {{"progress", progress}}},
+                 {"gcode_move", {{"gcode_position", {10.0, 10.0, z, 0.0}}}}});
+        }
+        return lv_subject_get_int(state.print_state().get_print_layer_current_subject());
+    }
+};
+} // namespace
+
+TEST_CASE_METHOD(LayerRun, "Layer tracking: Z follows extrusion along the file",
+                 "[layer_tracking][zheight][zhop]") {
+    state.update_from_status({{"print_stats", {{"state", "printing"}}}});
+    slice();
+    SECTION("derive 5 from Z, not 9 from file progress") {
+        REQUIRE(run(2, 1.0) == 5);
         REQUIRE_FALSE(state.print_state().has_real_layer_data());
         REQUIRE_FALSE(state.print_state().printer_reports_layers());
-        // ...but display-accurate (Mainsail parity) — the label drops the "~".
         REQUIRE(state.print_state().layer_is_accurate());
+        REQUIRE(run(2, 100.0) == 75); // clamp to model
+        REQUIRE(run(2, 0.2) == 1);    // next object
     }
-
-    SECTION("first layer: Z at first_layer_height derives layer 1") {
-        json status = {{"virtual_sdcard", {{"progress", 0.05}}},
-                       {"gcode_move", {{"gcode_position", {10.0, 10.0, 0.2, 0.0}}}}};
-        state.update_from_status(status);
-
-        // round((0.2-0.2)/0.2)+1 = 1.
-        REQUIRE(lv_subject_get_int(state.print_state().get_print_layer_current_subject()) == 1);
+    SECTION("start purge, tool change and travel do not print the park height") {
+        CHECK(run(5, 20, false, true) == 0);
+        CHECK(run(0.25, 20) == 0); // last purge shares a frame with next line
+        CHECK(run(2, 0.2) == 1);
+        CHECK(run(4, 20, false, true) == 1);
+        CHECK(run(3, 20, true, false) == 1);
+        CHECK(run(2, 0.4) == 2);
     }
-
-    SECTION("clamps to total when Z runs past the model") {
-        json status = {{"virtual_sdcard", {{"progress", 0.99}}},
-                       {"gcode_move", {{"gcode_position", {10.0, 10.0, 100.0, 0.0}}}}};
-        state.update_from_status(status);
-
-        // round((100-0.2)/0.2)+1 = 500, clamped to total 75.
-        REQUIRE(lv_subject_get_int(state.print_state().get_print_layer_current_subject()) == 75);
+    SECTION("a pause holds the last confirmed layer until printing resumes") {
+        slice(104, 0.13);
+        REQUIRE(run(2, 4.94) == 38);
+        CHECK(run(0.5, 5.34) == 38);
+        CHECK(run(2, 4.94) == 38);
+        state.update_from_status({{"print_stats", {{"state", "paused"}}}});
+        CHECK(run(4, 15) == 38);
+        CHECK(state.print_state().layer_is_accurate());
+        state.update_from_status({{"print_stats", {{"state", "printing"}}}});
+        CHECK(run(2, 15, true, false) == 38);
+        CHECK(run(2, 5.07) == 39);
+    }
+    SECTION("travel with separate Z updates does not create extrusion") {
+        CHECK(run(3, 10, true, false) == 0);
+        state.update_from_status({{"gcode_move", {{"gcode_position", {10.0, 10.0, 0.2, 0.0}}}}});
+        for (int i = 1; i <= 8; ++i) {
+            state.update_from_status(
+                {{"print_stats",
+                  {{"print_duration", clock_s + i * 0.25}, {"filament_used", i * 0.03}}},
+                 {"virtual_sdcard", {{"progress", progress + i * 0.0001}}}});
+        }
+        CHECK(lv_subject_get_int(state.print_state().get_print_layer_current_subject()) == 1);
+    }
+    SECTION("a spiral vase rises faster than the dwell") {
+        for (int i = 4; i < 60; ++i)
+            run(0.25, i * 0.05);
+        const int layer = run(0.25, 3.0);
+        CHECK(layer >= 13);
+        CHECK(layer <= 15);
     }
 }
 
-TEST_CASE("Layer tracking: a Z-hop does not bump the height-derived layer",
-          "[layer_tracking][zheight][zhop]") {
-    lv_init_safe();
-
-    PrinterState& state = get_printer_state();
-    PrinterStateTestAccess::reset(state);
-    state.init_subjects(false);
-
-    // 0.13mm layers with a 0.4mm hop: the hop reads three layers up.
-    state.update_from_status({{"print_stats", {{"state", "printing"}, {"print_duration", 100.0}}}});
-    state.print_state().set_print_layer_total(104);
-    state.print_state().set_print_layer_heights(0.13, 0.13);
-    UpdateQueueTestAccess::drain(helix::ui::UpdateQueue::instance());
-
-    auto at = [&](double t, double z) {
-        state.update_from_status({{"print_stats", {{"print_duration", t}}},
-                                  {"gcode_move", {{"gcode_position", {10.0, 10.0, z, 0.0}}}}});
-        return lv_subject_get_int(state.print_state().get_print_layer_current_subject());
-    };
-
-    // Layer 38 sits at 0.13 + 37 * 0.13 = 4.94mm; the first reading shows at once.
-    REQUIRE(at(100.0, 4.94) == 38);
-
-    SECTION("a hop and its return leave the layer alone") {
-        REQUIRE(at(100.3, 5.34) == 38);
-        REQUIRE(at(100.9, 5.34) == 38);
-        REQUIRE(at(101.2, 4.94) == 38);
-        // Z back down well past the hop's start: nothing pending applies.
-        REQUIRE(at(103.0, 4.94) == 38);
+TEST_CASE_METHOD(LayerRun, "Layer tracking: joining a paused print ignores parked Z",
+                 "[layer_tracking][zheight][pause]") {
+    const json paused = {{"print_stats", {{"state", "paused"}, {"print_duration", 45.0}}},
+                         {"virtual_sdcard", {{"progress", 0.12}}},
+                         {"gcode_move", {{"gcode_position", {10.0, 10.0, 50.0, 0.0}}}}};
+    SECTION("metadata first") {
+        slice();
+        state.update_from_status(paused);
     }
-
-    SECTION("the next layer shows once Z has held it for the dwell") {
-        REQUIRE(at(110.0, 5.07) == 38);
-        REQUIRE(at(110.0 + kHeightLayerDwellSeconds - 0.25, 5.07) == 38);
-        REQUIRE(at(110.0 + kHeightLayerDwellSeconds, 5.07) == 39);
+    SECTION("the subscription snapshot arrives before metadata") {
+        state.update_from_status(paused);
+        slice();
     }
-
-    SECTION("a hop held through a pause never becomes a layer") {
-        // A pause park lifts Z, and print_duration stands still while paused.
-        REQUIRE(at(120.0, 15.0) == 38);
-        REQUIRE(at(120.0, 15.0) == 38);
-        REQUIRE(at(120.0, 15.0) == 38);
-    }
+    CHECK(lv_subject_get_int(state.print_state().get_print_layer_current_subject()) == 9);
+    CHECK_FALSE(state.print_state().layer_is_accurate());
+    clock_s = 45;
+    state.update_from_status({{"print_stats", {{"state", "printing"}}}});
+    CHECK(run(2, 1.0) == 5);
+    CHECK(state.print_state().layer_is_accurate());
 }
 
 TEST_CASE("Layer tracking: real info.current_layer still wins over Z derivation",
@@ -966,21 +964,11 @@ TEST_CASE("Layer tracking: progress estimate preserved when slice geometry unkno
 // tiers now require print_duration > 0.
 // ============================================================================
 
-TEST_CASE("Layer tracking: fallback tiers do NOT fabricate a layer during PRINT_START",
-          "[layer_tracking][zheight][print_start]") {
-    lv_init_safe();
-
-    PrinterState& state = get_printer_state();
-    PrinterStateTestAccess::reset(state);
-    state.init_subjects(false);
-
-    // Non-reporting slicer, print-start phase: state=printing but print_duration
-    // is still 0 (bed mesh / purge / Z-hop, no real extrusion time yet). Slice
-    // geometry + total layers are known from file metadata.
+TEST_CASE_METHOD(LayerRun,
+                 "Layer tracking: fallback tiers do NOT fabricate a layer during PRINT_START",
+                 "[layer_tracking][zheight][print_start]") {
     state.update_from_status({{"print_stats", {{"state", "printing"}, {"print_duration", 0}}}});
-    state.print_state().set_print_layer_total(75);
-    state.print_state().set_print_layer_heights(0.2, 0.2);
-    UpdateQueueTestAccess::drain(helix::ui::UpdateQueue::instance());
+    slice();
 
     SECTION("Z-derivation is suppressed while print_duration==0 (no bogus layer 10)") {
         // Z=2.0mm during a probe / Z-hop would derive round((2.0-0.2)/0.2)+1 = 10.
@@ -1007,16 +995,7 @@ TEST_CASE("Layer tracking: fallback tiers do NOT fabricate a layer during PRINT_
     }
 
     SECTION("derivation resumes once print_duration>0 (feature not disabled)") {
-        // Same Z, but now real printing has started (print_duration > 0). The
-        // Z-height derivation must produce the correct layer, proving the gate
-        // only defers — it does not disable the tier.
-        json status = {{"print_stats", {{"print_duration", 30}}},
-                       {"virtual_sdcard", {{"progress", 0.12}}},
-                       {"gcode_move", {{"gcode_position", {1.0, 1.0, 1.0, 0.0}}}}};
-        state.update_from_status(status);
-
-        // Z=1.0mm, 0.2mm layers => round((1.0-0.2)/0.2)+1 = 5.
-        REQUIRE(lv_subject_get_int(state.print_state().get_print_layer_current_subject()) == 5);
+        REQUIRE(run(2, 1.0) == 5);
         REQUIRE(state.print_state().layer_is_accurate());
     }
 }

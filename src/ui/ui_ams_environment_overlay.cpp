@@ -750,11 +750,14 @@ void AmsEnvironmentOverlay::publish_selected_zone() {
     lv_subject_copy_string(&queued_banner_subject_, queued_banner_buf_);
 
     // Update temperature display (current temp always in temp_text, target in target_temp_text)
-    float display_temp = (dryer.active && dryer.current_temp_c > 0) ? dryer.current_temp_c : temp_c;
-    snprintf(temp_text_buf_, sizeof(temp_text_buf_),
-             "%.0f\xC2\xB0"
-             "C",
-             display_temp);
+    const bool from_dryer =
+        dryer.current_temp_c > 0 && (dryer.active || !zone.env.has_temperature());
+    if (from_dryer || zone.env.has_temperature()) {
+        snprintf(temp_text_buf_, sizeof(temp_text_buf_), "%.0f°C",
+                 from_dryer ? dryer.current_temp_c : temp_c);
+    } else {
+        snprintf(temp_text_buf_, sizeof(temp_text_buf_), "--");
+    }
     lv_subject_copy_string(&temp_text_subject_, temp_text_buf_);
 
     // Target temp (shown via XML visibility binding when drying_active=1)

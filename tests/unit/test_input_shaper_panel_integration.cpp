@@ -39,6 +39,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <regex>
@@ -852,6 +853,36 @@ TEST_CASE_METHOD(InputShaperPreviewFixture, "a sweep error stops the live stream
 }
 
 TEST_CASE_METHOD(InputShaperPreviewFixture,
+                 "shaper results score fitted columns on the measured frequency grid",
+                 "[input_shaper][panel][delta][shaper_csv]") {
+    ispta::InputShaperPanelTestAccess::set_parent_screen(*panel_, test_screen());
+    REQUIRE(panel_->rebuild());
+    view_ = panel_->get_root();
+    helix::ui::UpdateQueue::instance().drain();
+    set_reachable(true);
+    panel_->handle_calibrate_x_clicked();
+    REQUIRE(run_until([&] { return subject_int("is_measuring_has_chart") == 1; }));
+
+    // At 30 Hz EI leaves less than the 5% noise floor. A column sampled on
+    // the fit grid instead reads the near-DC transfer at this row.
+    const bool shifted = GENERATE(true, false);
+    CAPTURE(shifted);
+    const auto path = MoonrakerClientMock::shaper_csv_path('x');
+    std::ofstream csv(path);
+    csv << "freq,psd_x,ei(30.0),smooth_ei(30.0)\n"
+        << "28.5,0,0.9,0.9\n30,2," << (shifted ? 0.9 : 0.145) << ",0.9\n31.5,0,0.9,0.9\n";
+    csv.close();
+    REQUIRE(csv.good());
+    mock_client_.dispatch_gcode_response("Recommended shaper_type_x = ei, shaper_freq_x = 30.0 Hz");
+    mock_client_.dispatch_gcode_response("Shaper calibration data written to " + path + " file");
+    REQUIRE(run_until([&] { return panel_state() == 2; }));
+    REQUIRE(subject_int("is_x_has_verdict") == 1);
+    CHECK(subject_int("is_x_num_chips") == (shifted ? 1 : 2));
+    const auto verdict = subject_string("is_x_verdict_text");
+    CHECK(verdict.find(shifted ? "now: 0.0%" : "now: 10.0%") != std::string::npos);
+}
+
+TEST_CASE_METHOD(InputShaperPreviewFixture,
                  "the results chart draws its raw PSD like the live curve",
                  "[input_shaper][panel][preview]") {
     // The results charts exist only in a created view.
@@ -932,6 +963,19 @@ TEST_CASE_METHOD(InputShaperPreviewFixture, "the results view's legend, colors a
 
     REQUIRE(run_until([&] { return panel_state() == 2; }));
     lv_obj_update_layout(view_);
+
+    SECTION("the comparison follows the selected chip and keeps the firmware's star") {
+        const auto initial = subject_string("is_x_verdict_text");
+        REQUIRE_FALSE(initial.empty());
+        panel_->handle_chip_x_clicked(2);
+        CHECK(subject_string("is_x_delta_text") == "zv @ 100.0 Hz -> ei @ 56.2 Hz");
+        CHECK(subject_int("is_x_has_verdict") == 1);
+        CHECK(subject_string("is_x_verdict_text") != initial);
+        CHECK(subject_string("is_x_cmp_1_type") == "MZV *");
+        panel_->handle_chip_x_clicked(1);
+        CHECK(subject_string("is_x_delta_text") == "zv @ 100.0 Hz -> mzv @ 53.8 Hz");
+        CHECK(subject_string("is_x_verdict_text") == initial);
+    }
 
     SECTION("the measured curve and its legend dot take chart_measured") {
         auto* results = ispta::InputShaperPanelTestAccess::results_chart(*panel_, 'X');

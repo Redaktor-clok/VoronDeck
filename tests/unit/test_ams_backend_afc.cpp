@@ -4466,34 +4466,22 @@ TEST_CASE("AFC context menu shows Eject for hub-loaded slot", "[ams][afc][status
     REQUIRE(slot.status != SlotStatus::LOADED);
 }
 
-TEST_CASE("AFC slot transitions from LOADED to AVAILABLE on unload", "[ams][afc][status]") {
+TEST_CASE("AFC keeps tool_loaded across status deltas until unload",
+          "[ams][afc][status][afc_delta]") {
     AmsBackendAfcTestHelper helper;
     helper.initialize_test_lanes(4);
-    helper.initialize_slots_from_discovery();
-
-    // First: loaded to toolhead
-    helper.feed_afc_stepper("lane1", {{"tool_loaded", true},
-                                      {"status", "Loaded"},
-                                      {"prep", true},
-                                      {"load", true},
-                                      {"loaded_to_hub", true},
-                                      {"map", "T0"},
-                                      {"material", "ASA"}});
-
-    auto info = helper.get_system_info();
-    REQUIRE(info.get_slot_global(0)->status == SlotStatus::LOADED);
-
-    // Then: unloaded from toolhead, still at hub
-    helper.feed_afc_stepper("lane1", {{"tool_loaded", false},
-                                      {"status", "Loaded"},
-                                      {"prep", true},
-                                      {"load", true},
-                                      {"loaded_to_hub", true},
-                                      {"map", "T0"},
-                                      {"material", "ASA"}});
-
-    info = helper.get_system_info();
-    REQUIRE(info.get_slot_global(0)->status == SlotStatus::AVAILABLE);
+    helper.feed_afc_stepper("lane1", {{"tool_loaded", true}, {"status", "Tooled"}, {"load", true}});
+    REQUIRE(helper.get_slot_info(0).status == SlotStatus::LOADED);
+    helper.feed_afc_stepper("lane1", {{"status", "Loaded"}});
+    CHECK(helper.get_slot_info(0).status == SlotStatus::LOADED);
+    CHECK(helper.get_system_info().filament_loaded);
+    helper.feed_afc_stepper("lane1", {{"tool_loaded", false}});
+    CHECK(helper.get_slot_info(0).status == SlotStatus::AVAILABLE);
+    CHECK_FALSE(helper.get_system_info().filament_loaded);
+    helper.feed_afc_stepper("lane1", {{"tool_loaded", true}});
+    helper.on_klipper_restarted();
+    helper.feed_afc_stepper("lane1", {{"status", "Loaded"}});
+    CHECK(helper.get_slot_info(0).status == SlotStatus::AVAILABLE);
 }
 
 // ============================================================================
@@ -4528,14 +4516,7 @@ TEST_CASE("AFC filament_loaded clears when tool_loaded goes false", "[ams][afc][
     helper.initialize_test_lanes(4);
     helper.initialize_slots_from_discovery();
 
-    // Load lane4
-    helper.feed_afc_stepper("lane4", {{"tool_loaded", true},
-                                      {"status", "Tooled"},
-                                      {"prep", true},
-                                      {"load", true},
-                                      {"loaded_to_hub", true},
-                                      {"map", "T3"},
-                                      {"material", "ABS"}});
+    helper.feed_afc_stepper("lane4", {{"tool_loaded", true}, {"status", "Tooled"}});
 
     auto info = helper.get_system_info();
     REQUIRE(info.filament_loaded);
@@ -5149,26 +5130,25 @@ TEST_CASE("AFC unload_filament sends TOOL_UNLOAD LANE=<lane> for specific slot (
     helper.set_filament_loaded(true);
     helper.setup_toolchanger(4);
 
-    SECTION("slot 0 unloads lane1") {
-        auto result = helper.unload_filament(0);
-        REQUIRE(result);
-        REQUIRE(helper.has_gcode("TOOL_UNLOAD LANE=lane1"));
-        REQUIRE_FALSE(helper.has_gcode("AFC_UNSELECT_TOOL"));
-    }
+    const int slot = GENERATE(0, 1, 3);
+    REQUIRE(helper.unload_filament(slot));
+    REQUIRE(helper.has_gcode("TOOL_UNLOAD LANE=lane" + std::to_string(slot + 1)));
+    REQUIRE_FALSE(helper.has_gcode("AFC_UNSELECT_TOOL"));
+}
 
-    SECTION("slot 1 unloads lane2") {
-        auto result = helper.unload_filament(1);
-        REQUIRE(result);
-        REQUIRE(helper.has_gcode("TOOL_UNLOAD LANE=lane2"));
-        REQUIRE_FALSE(helper.has_gcode("AFC_UNSELECT_TOOL"));
-    }
-
-    SECTION("slot 3 unloads lane4") {
-        auto result = helper.unload_filament(3);
-        REQUIRE(result);
-        REQUIRE(helper.has_gcode("TOOL_UNLOAD LANE=lane4"));
-        REQUIRE_FALSE(helper.has_gcode("AFC_UNSELECT_TOOL"));
-    }
+TEST_CASE("AFC unloads a parked lane with an empty active head",
+          "[ams][afc][toolchanger][afc_delta]") {
+    AmsBackendAfcTestHelper helper;
+    helper.initialize_test_lanes_with_slots(2);
+    helper.set_running(true);
+    helper.setup_toolchanger(2);
+    helper.feed_afc_stepper("lane2", {{"tool_loaded", true}});
+    REQUIRE_FALSE(helper.get_system_info().filament_loaded);
+    REQUIRE_FALSE(helper.unload_active_filament());
+    REQUIRE_FALSE(helper.unload_filament(0));
+    REQUIRE(helper.captured_gcodes.empty());
+    REQUIRE(helper.unload_filament(1));
+    CHECK(helper.has_gcode("TOOL_UNLOAD LANE=lane2"));
 }
 
 // Bypass: the external spool feeds the toolhead with no lane behind it, so
@@ -7297,6 +7277,20 @@ void discover_two_units(AmsBackendAfcTestHelper& helper) {
 }
 
 } // namespace
+
+TEST_CASE("AFC keeps unit lanes across a reordered units delta",
+          "[ams][afc][multiunit][afc_delta]") {
+    AmsBackendAfcTestHelper helper;
+    discover_two_units(helper);
+    const auto objects = two_unit_objects();
+    helper.feed_status_update({{"AFC_BoxTurtle Turtle_1", objects.at("AFC_BoxTurtle Turtle_1")}});
+    helper.feed_afc_state({{"units", {"Box_Turtle Turtle_2", "Box_Turtle Turtle_1"}}});
+    helper.feed_status_update({{"AFC_BoxTurtle Turtle_2", objects.at("AFC_BoxTurtle Turtle_2")}});
+    const auto info = helper.get_system_info();
+    REQUIRE(info.units.size() == 2);
+    CHECK(info.units[0].display_name == "Turtle_1");
+    CHECK(info.units[1].display_name == "Turtle_2");
+}
 
 TEST_CASE("AFC buffers in the layout-building frame land on their own units",
           "[ams][afc][status_fields][buffer][multiunit]") {

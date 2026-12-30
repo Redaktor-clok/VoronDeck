@@ -1258,12 +1258,12 @@ AmsState::UnitEnvIndicator AmsState::compute_unit_env_indicator(AmsBackend* back
     const bool has_env = unit.environment.has_value();
     char buf[kEnvIndTextBufSize];
     if (has_env) {
-        // Format temperature text (e.g., "24°C")
-        snprintf(buf, sizeof(buf),
-                 "%d\xC2\xB0"
-                 "C",
-                 static_cast<int>(unit.environment->temperature_c));
-        out.temp_text = buf;
+        if (unit.environment->has_temperature()) {
+            snprintf(buf, sizeof(buf), "%d°C", static_cast<int>(unit.environment->temperature_c));
+            out.temp_text = buf;
+        } else {
+            out.temp_text = "\xE2\x80\x94";
+        }
         // Format humidity text (e.g., "46%")
         snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(unit.environment->humidity_pct));
         out.humidity_text = buf;

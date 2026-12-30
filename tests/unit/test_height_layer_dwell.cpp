@@ -14,64 +14,27 @@
 
 #include "../catch_amalgamated.hpp"
 
-using helix::decide_height_layer;
-using helix::HeightLayerDecision;
-using helix::HeightLayerPending;
+using helix::HeightLayerTracker;
 using helix::kHeightLayerDwellSeconds;
 
-TEST_CASE("Height layer dwell: the first derived layer shows at once", "[layer_tracking][zhop]") {
-    const HeightLayerDecision d = decide_height_layer(true, 0, 38, {}, 100.0);
-    REQUIRE(d.show == 38);
-    REQUIRE(d.pending.layer == 0);
+TEST_CASE("Height layer dwell: Z needs sustained evidence, including on join",
+          "[layer_tracking][zhop]") {
+    HeightLayerTracker tracker;
+    CHECK(tracker.track({100.0, 0.1, 2.0, 38}, 0) == 0);
+    CHECK(tracker.track({101.0, 0.2, 2.1, 38}, 0) == 0);
+    CHECK(tracker.track({101.0 + kHeightLayerDwellSeconds - 0.1, 0.3, 2.2, 38}, 0) == 0);
+    CHECK(tracker.track({101.0 + kHeightLayerDwellSeconds, 0.4, 2.3, 38}, 0) == 38);
 }
 
-TEST_CASE("Height layer dwell: a Z-hop shorter than the dwell never shows",
+TEST_CASE("Height layer dwell: hops and duplicate ticks cannot confirm a layer",
           "[layer_tracking][zhop]") {
-    // Hop up: 38 -> 41 is only a candidate.
-    HeightLayerDecision d = decide_height_layer(false, 38, 41, {}, 100.0);
-    REQUIRE(d.show == 38);
-    REQUIRE(d.pending.layer == 41);
-    REQUIRE(d.pending.since_s == 100.0);
-
-    // Still up just short of the dwell.
-    d = decide_height_layer(false, 38, 41, d.pending, 100.0 + kHeightLayerDwellSeconds - 0.1);
-    REQUIRE(d.show == 38);
-    REQUIRE(d.pending.layer == 41);
-
-    // Back down onto the layer being printed: the candidate is dropped.
-    d = decide_height_layer(false, 38, 38, d.pending, 101.6);
-    REQUIRE(d.show == 38);
-    REQUIRE(d.pending.layer == 0);
-
-    // The next hop starts its own dwell rather than inheriting the old start.
-    d = decide_height_layer(false, 38, 41, d.pending, 103.0);
-    REQUIRE(d.show == 38);
-    REQUIRE(d.pending.since_s == 103.0);
-}
-
-TEST_CASE("Height layer dwell: a real layer change shows once Z holds it",
-          "[layer_tracking][zhop]") {
-    HeightLayerDecision d = decide_height_layer(false, 38, 39, {}, 200.0);
-    REQUIRE(d.show == 38);
-
-    d = decide_height_layer(false, 38, 39, d.pending, 200.0 + kHeightLayerDwellSeconds);
-    REQUIRE(d.show == 39);
-    REQUIRE(d.pending.layer == 0);
-}
-
-TEST_CASE("Height layer dwell: a layer reached through a hop waits from where Z settled",
-          "[layer_tracking][zhop]") {
-    // Layer change with a hop: up to 41 at t=300, down onto 39 at t=300.8.
-    HeightLayerDecision d = decide_height_layer(false, 38, 41, {}, 300.0);
-    d = decide_height_layer(false, 38, 39, d.pending, 300.8);
-    REQUIRE(d.show == 38);
-    REQUIRE(d.pending.layer == 39);
-    REQUIRE(d.pending.since_s == 300.8);
-
-    // 1.5s after the hop began but not after Z settled on 39.
-    d = decide_height_layer(false, 38, 39, d.pending, 301.6);
-    REQUIRE(d.show == 38);
-
-    d = decide_height_layer(false, 38, 39, d.pending, 300.8 + kHeightLayerDwellSeconds);
-    REQUIRE(d.show == 39);
+    HeightLayerTracker tracker;
+    CHECK(tracker.track({100.0, 0.1, 1.0, 38}, 38) == 38);
+    CHECK(tracker.track({100.5, 0.2, 1.2, 41}, 38) == 38);
+    CHECK(tracker.track({101.0, 0.3, 1.3, 41}, 38) == 38);
+    CHECK(tracker.track({101.0, 0.4, 1.4, 41}, 38) == 38);
+    CHECK(tracker.track({101.5, 0.5, 1.5, 38}, 38) == 38);
+    CHECK(tracker.track({102.0, 0.6, 1.6, 39}, 38) == 38);
+    CHECK(tracker.track({102.5, 0.7, 1.7, 39}, 38) == 38);
+    CHECK(tracker.track({104.0, 0.8, 1.8, 39}, 38) == 39);
 }
