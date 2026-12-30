@@ -1650,10 +1650,12 @@ void InputShaperPanel::populate_axis_delta(char axis, const InputShaperResult& r
     char new_pct[16];
     snprintf(old_pct, sizeof(old_pct), "%.1f%%", residual_old);
     snprintf(new_pct, sizeof(new_pct), "%.1f%%", residual_new);
-    const std::string verdict =
+    std::string verdict =
         fmt::format(lv_tr("Old setting on today's data: {} residual - now: {}"), old_pct, new_pct);
-    snprintf(verdict_buf, sizeof(verdict_buf), "%s", verdict.c_str());
-    lv_subject_copy_string(&verdict_subject, verdict_buf);
+    if (verdict.size() >= sizeof(verdict_buf)) {
+        verdict = fmt::format("{} -> {}", old_pct, new_pct);
+    }
+    lv_subject_copy_string(&verdict_subject, verdict.c_str());
     lv_subject_set_int(&has_verdict, 1);
 
     spdlog::debug("[InputShaper] {} axis delta: {} -> {} (residual {} -> {})", axis, was_buf,

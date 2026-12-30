@@ -423,9 +423,10 @@ class InputShaperPanel : public OverlayBase {
     lv_subject_t is_y_delta_text_{};
     lv_subject_t is_x_has_delta_{};
     lv_subject_t is_y_has_delta_{};
-    char is_x_verdict_buf_[96] = {};
+    // The Russian comparison with two percentages takes up to 145 UTF-8 bytes.
+    char is_x_verdict_buf_[192] = {};
     lv_subject_t is_x_verdict_text_{};
-    char is_y_verdict_buf_[96] = {};
+    char is_y_verdict_buf_[192] = {};
     lv_subject_t is_y_verdict_text_{};
     lv_subject_t is_x_has_verdict_{};
     lv_subject_t is_y_has_verdict_{};
