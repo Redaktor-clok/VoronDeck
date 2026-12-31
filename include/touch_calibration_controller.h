@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "ui_widget_ref.h"
+
 #include "touch_calibration.h"
 #include "touch_calibration_panel.h"
 #include "touch_calibration_session.h"
@@ -34,6 +36,11 @@ class ITouchCalibrationView {
     /// A press arrived while verifying, at screen-absolute `p`.
     virtual void on_verify_feedback(Point p) {
         (void)p;
+    }
+
+    /// Cancel or Skip, if this view has an exit above the capture surface.
+    virtual lv_obj_t* exit_button() {
+        return nullptr;
     }
 };
 
@@ -137,6 +144,10 @@ class TouchCalibrationController {
     void clear_pending();
 
   private:
+    WeakWidget exit_pressed_;
+    // A bad affine can map a target onto Cancel. Give the next attempt raw capture.
+    bool map_exit_ = true;
+    bool exited_by_mapping_ = false;
     std::unique_ptr<TouchCalibrationPanel> panel_;
     TouchCalibrationSession session_;
     ITouchCalibrationView* view_ = nullptr;

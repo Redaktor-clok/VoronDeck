@@ -3,25 +3,9 @@
 //
 // Qidi Q2 touch-calibration trap (prestonbrown/helixscreen#943).
 //
-// The Q2's digitizer over-advertises its ABS range, so the coarse scale applied
-// before LVGL sees the event over-divides: every physical touch is reported at
-// s * (physical position) for some s < 1, anchored at the TOP-LEFT of the panel.
-// Nothing outside [0, s*W] x [0, s*H] can be addressed at all.
-//
-// Four independent defects combined to trap such a user inside the Touch
-// Calibration overlay with no way out and no way to commit a calibration. Each
-// test below pins one of them:
-//
-//   1. VERIFY re-enabled the pre-session (broken) matrix instead of the freshly
-//      captured one, so bottom-anchored Accept/Retry stayed unaddressable.
-//   2. No escape affordance was deliverable at every point of the capture flow
-//      under the production activate ordering (state IDLE at on_activate).
-//   3. The VERIFY timeout restarted capture forever with no retry bound.
-//   4. The VERIFY touch counters never incremented, so the 3s fast-revert
-//      safety net could not fire.
-//
-// The compression is modelled directly rather than through an indev: what
-// matters is which screen rectangles a physically-possible touch can reach.
+// An over-reported ABS range compresses all touches toward the top left.
+// Model that compression directly to check button reachability, the VERIFY
+// matrix, escape gestures and timeouts on a 480x272 LVGL display.
 
 #include "ui_component_header_bar.h"
 #include "ui_touch_calibration_overlay.h"
@@ -183,12 +167,8 @@ class Q2CompressionFixture : public XMLTestFixture {
         REQUIRE(register_component("overlay_panel"));
         REQUIRE(register_component("touch_calibration_overlay"));
 
-        // The XML event trampolines dispatch to the process-wide overlay
-        // singleton, so anything asserting real event WIRING has to observe that
-        // instance. Initialise its subjects first (idempotent) so its handlers
-        // never write through uninitialised lv_subject_t storage; the local
-        // instance below then re-registers the same names into the XML scope and
-        // is what the bindings in this fixture's widget tree resolve against.
+        // XML handlers use the singleton. Register it first, so subjects
+        // in this test's widget tree resolve to the fixture's overlay.
         helix::ui::TouchCalibrationOverlay& wired = helix::ui::get_touch_calibration_overlay();
         wired.init_subjects();
         wired.register_callbacks();
@@ -285,6 +265,8 @@ class Q2CompressionFixture : public XMLTestFixture {
         lv_obj_get_coords(o, &a);
         return a;
     }
+
+    lv_point_t capture_dot();
 
     FakeSink sink_;
     std::unique_ptr<helix::ui::TouchCalibrationOverlay> overlay_;
@@ -777,40 +759,28 @@ lv_point_t dot_center(lv_obj_t* dot) {
     return {lv_obj_get_style_x(dot, LV_PART_MAIN) + 9, lv_obj_get_style_y(dot, LV_PART_MAIN) + 9};
 }
 
+lv_point_t Q2CompressionFixture::capture_dot() {
+    activate_at_idle();
+    helix::ui::TouchCalibrationOverlayTestAccess::begin_session(*overlay_);
+    panel_->start();
+    REQUIRE(panel_->get_state() == helix::TouchCalibrationPanel::State::POINT_1);
+    const uint32_t before = lv_obj_get_child_count(lv_layer_top());
+    overlay_->handle_screen_touched(nullptr); // No indev: raw (0,0).
+    lv_obj_t* dot = find_press_dot(before);
+    REQUIRE(dot != nullptr);
+    return dot_center(dot);
+}
+
 } // namespace
 
 TEST_CASE_METHOD(Q2CompressionFixture,
                  "Q2 compression: capture press markers land where the pre-session calibration "
                  "maps the finger",
                  "[touch][calibration][943][1082]") {
-    // The 0.99.114 reporter's remaining complaint: touch works after
-    // calibration, but "the red dots that show during the calibration were
-    // still off". The Q2's Goodix over-reports its ABS range, so raw capture
-    // space is compressed ~0.5x relative to the screen (bundle N4ZN3YY2: span
-    // ratios 0.57/0.49) and a dot drawn at the raw point lands centimetres
-    // from its crosshair — reading as "broken" while calibration works. The
-    // dot must instead show where the finger lands under the mapping the
-    // user's touches were tracking in when the session opened: the session
-    // backup.
     sink_.stored = identity_cal();
-    sink_.stored.c = 60.0f; // a pure-offset backup: raw (0,0) -> screen (60, 30)
+    sink_.stored.c = 60.0f;
     sink_.stored.f = 30.0f;
-    sink_.affine_enabled = true;
-
-    activate_at_idle();
-    helix::ui::TouchCalibrationOverlayTestAccess::begin_session(*overlay_);
-    panel_->start();
-    REQUIRE(panel_->get_state() == helix::TouchCalibrationPanel::State::POINT_1);
-
-    const uint32_t before = lv_obj_get_child_count(lv_layer_top());
-    overlay_->handle_screen_touched(nullptr); // no indev in tests: point reads (0,0)
-    lv_obj_t* dot = find_press_dot(before);
-    REQUIRE(dot != nullptr);
-
-    const lv_point_t centre = dot_center(dot);
-    INFO("dot centre (" << centre.x << "," << centre.y << ")");
-    // Through the backup mapping of the raw press — NOT at the raw point,
-    // which would read (0,0).
+    const auto centre = capture_dot();
     CHECK(centre.x == 60);
     CHECK(centre.y == 30);
 }
@@ -819,25 +789,51 @@ TEST_CASE_METHOD(Q2CompressionFixture,
                  "Q2 compression: with no pre-session calibration the marker stays at the raw "
                  "point",
                  "[touch][calibration][943][1082]") {
-    // First-ever calibration: there is no mapping to draw through, and the
-    // pre-calibration state IS broken — the raw point is the honest position.
-    sink_.stored = helix::TouchCalibration{}; // uncalibrated device
-    sink_.affine_enabled = true;
-
-    activate_at_idle();
-    helix::ui::TouchCalibrationOverlayTestAccess::begin_session(*overlay_);
-    panel_->start();
-    REQUIRE(panel_->get_state() == helix::TouchCalibrationPanel::State::POINT_1);
-
-    const uint32_t before = lv_obj_get_child_count(lv_layer_top());
-    overlay_->handle_screen_touched(nullptr);
-    lv_obj_t* dot = find_press_dot(before);
-    REQUIRE(dot != nullptr);
-
-    const lv_point_t centre = dot_center(dot);
-    INFO("dot centre (" << centre.x << "," << centre.y << ")");
+    const auto centre = capture_dot();
     CHECK(centre.x == 0);
     CHECK(centre.y == 0);
+}
+
+TEST_CASE_METHOD(Q2CompressionFixture, "Q2 compression: mapped Cancel leaves one raw retry",
+                 "[touch][calibration][943][mapped-exit]") {
+    using namespace helix::ui;
+    activate_at_idle();
+    panel_->start();
+    overlay_->on_progress();
+    lv_obj_update_layout(screen_);
+    auto* chip = lv_obj_find_by_name(screen_, "cancel_chip");
+    REQUIRE(chip != nullptr);
+    REQUIRE(lv_obj_is_visible(chip));
+    const auto area = coords_of("cancel_chip");
+    sink_.stored = identity_cal();
+    sink_.stored.c = area.x1 + 1;
+    sink_.stored.f = area.y1 + 1;
+    int clicks = 0;
+    lv_obj_add_event_cb(
+        chip, [](lv_event_t* e) { ++*static_cast<int*>(lv_event_get_user_data(e)); },
+        LV_EVENT_CLICKED, &clicks);
+
+    TouchCalibrationController controller;
+    controller.attach(*overlay_);
+    controller.set_sink_override(&sink_);
+    auto& q = UpdateQueue::instance();
+    UpdateQueueTestAccess::discard_pending(q);
+    // Without an indev the press reads (0,0). The backup puts it on Cancel.
+    // Reopening after that exit must allow a sample even with a bad backup.
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        controller.begin();
+        controller.panel()->set_screen_size(kMicroW, kMicroH);
+        controller.panel()->start();
+        controller.on_press();
+        UpdateQueueTestAccess::drain(q);
+        CHECK(clicks == (attempt == 0 ? 0 : 1));
+        controller.on_release();
+        CHECK(clicks == (attempt == 0 ? 0 : 1));
+        UpdateQueueTestAccess::drain(q);
+        CHECK(clicks == (attempt == 2 ? 2 : 1));
+        CHECK(controller.panel()->get_progress().current_sample == (attempt == 1 ? 1 : 0));
+        controller.end();
+    }
 }
 
 // ============================================================================

@@ -387,6 +387,8 @@ class EmergencyStopOverlay {
     /// While a restart is in flight, toast that one is and return true, so the
     /// caller sends nothing. Main thread only.
     bool refuse_restart_in_flight();
+    enum class RestartKind { Klipper, Firmware };
+    void request_restart(RestartKind kind);
     void restart_klipper();
 
   public:

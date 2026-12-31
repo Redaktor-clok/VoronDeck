@@ -19,6 +19,7 @@
 #include "../fake_moonraker_client.h"
 #include "../lvgl_ui_test_fixture.h"
 #include "../test_helpers/moonraker_manager_test_access.h"
+#include "../test_helpers/preprint_config_scope.h"
 #include "../test_helpers/print_select_panel_test_access.h"
 #include "../test_helpers/update_queue_test_access.h"
 #include "app_globals.h"
@@ -28,6 +29,7 @@
 #include "moonraker_manager.h"
 #include "print_start_collector.h"
 #include "printer_state.h"
+#include "simulated_clock.h"
 
 #include <memory>
 #include <string>
@@ -222,6 +224,47 @@ struct CollectorScope {
 const std::vector<PrintStartPhase> kMeshOrder{PrintStartPhase::HOMING, PrintStartPhase::BED_MESH};
 
 } // namespace
+
+TEST_CASE_METHOD(AnalysisRefreshFixture, "Pausing PRINT_START keeps preparation active",
+                 "[print_start][collector][preprint_pause]") {
+    using helix::PrintJobState;
+    PreprintConfigScope config;
+    helix::sim::SimulatedClock::ManualScope clock(helix::sim::SimSpeed::of(1.0));
+    CollectorScope scope;
+    auto collector = scope.moonraker.print_start_collector();
+    auto& job = state().print_state();
+    auto transition = [&](PrintJobState next) {
+        lv_subject_set_int(job.get_print_state_enum_subject(), static_cast<int>(next));
+        settle();
+    };
+    lv_subject_set_int(job.get_print_active_subject(), 1);
+    transition(PrintJobState::PRINTING);
+    REQUIRE(collector->is_active());
+    transition(PrintJobState::PAUSED);
+    SECTION("the backstop counts only running time") {
+        clock.advance(std::chrono::hours(3));
+        collector->check_fallback_completion();
+        settle();
+        REQUIRE(collector->is_active());
+        transition(PrintJobState::PRINTING);
+        collector->check_fallback_completion();
+        settle();
+        REQUIRE(collector->is_active());
+        clock.advance(std::chrono::hours(3));
+        collector->check_fallback_completion();
+        settle();
+        CHECK_FALSE(collector->is_active());
+    }
+    SECTION("resume waits for completion and excludes the run from history") {
+        clock.advance(std::chrono::seconds(30));
+        transition(PrintJobState::PRINTING);
+        CHECK(collector->is_active());
+        collector->complete_from_external_signal("first layer");
+        settle();
+        CHECK_FALSE(collector->is_active());
+        CHECK(helix::PreprintPredictor::load_entries_from_config().empty());
+    }
+}
 
 TEST_CASE_METHOD(AnalysisRefreshFixture, "a finished analysis gives the collector its step order",
                  "[print_preparation][print_start][collector]") {

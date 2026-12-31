@@ -5,6 +5,7 @@
 #include "helix_shared_callback.h"
 
 #include <functional>
+#include <optional>
 
 namespace helix {
 class IMoonrakerAPI;
@@ -56,15 +57,13 @@ class AsyncLifetimeGuard;
  *
  * If `toolhead_is_homed()` is already true, `then()` runs synchronously,
  * on the caller's thread, before this function returns. Otherwise a `G28`
- * is sent at `IMoonrakerAPI::kHomingTimeoutMs`; `then()` on success or
- * `on_error()` on failure is marshalled onto the main thread through
- * `guard` (via `AsyncLifetimeGuard::bg_cb()`), so both fire safely even if
- * the owning object has since been destroyed.
+ * is sent at `IMoonrakerAPI::kHomingTimeoutMs`. After the acknowledgement,
+ * a fresh toolhead query must confirm XYZ in the same printer session.
+ * A failed query, incomplete homing or changed session calls `on_error()`.
+ * Both callbacks run on the main thread and are skipped if `guard` expires.
  *
- * If `api` is null and homing is required, neither callback runs
- * synchronously — there is nothing to send G28 with, so `on_error()` (if
- * provided) is invoked synchronously with a `CONNECTION_LOST` error instead
- * of crashing on a null dereference.
+ * If `api` is null and homing is required, `on_error()` (if provided) is
+ * invoked synchronously with a `CONNECTION_LOST` error.
  *
  * `HomingPolicy::Always` sends the G28 even when the toolhead reports homed,
  * for work whose result depends on Z still matching the bed: turning a bed
@@ -78,6 +77,7 @@ enum class HomingPolicy { IfNeeded, Always };
 void ensure_homed_then(IMoonrakerAPI* api, AsyncLifetimeGuard& guard,
                        helix::SharedCallback<void()> then,
                        helix::SharedCallback<void(const MoonrakerError&)> on_error,
-                       HomingPolicy policy = HomingPolicy::IfNeeded);
+                       HomingPolicy policy = HomingPolicy::IfNeeded,
+                       std::optional<bool> caller_surfaces_errors = std::nullopt);
 
 } // namespace helix

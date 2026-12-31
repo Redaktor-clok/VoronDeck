@@ -1008,36 +1008,51 @@ void EmergencyStopOverlay::advanced_estop_clicked(lv_event_t* e) {
 void EmergencyStopOverlay::advanced_restart_klipper_clicked(lv_event_t* e) {
     LV_UNUSED(e);
     spdlog::info("[Advanced] Restart Klipper clicked from Advanced panel");
-    EmergencyStopOverlay::instance().restart_klipper();
+    EmergencyStopOverlay::instance().request_restart(RestartKind::Klipper);
 }
 
 void EmergencyStopOverlay::advanced_firmware_restart_clicked(lv_event_t* e) {
     LV_UNUSED(e);
     spdlog::info("[Advanced] Firmware Restart clicked from Advanced panel");
-    EmergencyStopOverlay::instance().firmware_restart();
+    EmergencyStopOverlay::instance().request_restart(RestartKind::Firmware);
 }
 
 void EmergencyStopOverlay::home_firmware_restart_clicked(lv_event_t* e) {
     LV_UNUSED(e);
     spdlog::info("[Home] Firmware Restart clicked from Home panel");
+    EmergencyStopOverlay::instance().request_restart(RestartKind::Firmware);
+}
 
-    // If Klipper is in SHUTDOWN or ERROR, restart immediately (no confirmation needed —
-    // printer is already stopped). For READY or STARTUP, show confirmation since
-    // restarting could interrupt active operations or connection attempts.
-    lv_subject_t* klippy = lv_xml_get_subject(nullptr, "klippy_state");
-    int klippy_val = klippy ? lv_subject_get_int(klippy) : 0;
-    bool in_error_state = (klippy_val == static_cast<int>(KlippyState::SHUTDOWN) ||
-                           klippy_val == static_cast<int>(KlippyState::ERROR));
-
-    if (in_error_state) {
-        EmergencyStopOverlay::instance().firmware_restart();
-    } else {
-        helix::ui::modal_confirm(
-            lv_tr("Restart Firmware?"),
-            lv_tr("This will restart Klipper firmware. Any active operations will be interrupted."),
-            ModalSeverity::Warning, lv_tr("Restart"),
-            [] { EmergencyStopOverlay::instance().firmware_restart(); });
+void EmergencyStopOverlay::request_restart(RestartKind kind) {
+    if (refuse_restart_in_flight()) {
+        return;
     }
+    const bool firmware = kind == RestartKind::Firmware;
+    const auto send = [firmware] {
+        auto& overlay = EmergencyStopOverlay::instance();
+        firmware ? overlay.firmware_restart() : overlay.restart_klipper();
+    };
+    const bool busy =
+        printer_state_ &&
+        lv_subject_get_int(printer_state_->print_state().get_job_holds_machine_subject()) != 0;
+    // SHUTDOWN is also the placeholder before the first status report.
+    if (!busy && printer_state_ && klippy_state_reported_.load(std::memory_order_relaxed) &&
+        printer_state_->network_state().klippy_state_from_live()) {
+        const auto state = static_cast<KlippyState>(
+            lv_subject_get_int(printer_state_->network_state().get_klippy_state_subject()));
+        if (state == KlippyState::SHUTDOWN || state == KlippyState::ERROR) {
+            send();
+            return;
+        }
+    }
+    const char* message =
+        busy ? lv_tr("This will restart Klipper. The running print will be lost.")
+        : firmware
+            ? lv_tr(
+                  "This will restart Klipper firmware. Any active operations will be interrupted.")
+            : lv_tr("This will restart Klipper.");
+    helix::ui::modal_confirm(firmware ? lv_tr("Restart Firmware?") : lv_tr("Restart Klipper?"),
+                             message, ModalSeverity::Warning, lv_tr("Restart"), send);
 }
 
 namespace helix {

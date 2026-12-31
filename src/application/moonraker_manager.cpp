@@ -889,7 +889,9 @@ void MoonrakerManager::init_print_start_collector() {
                          current_progress, current_print_duration, s_arming.is_initial_transition(),
                          collector->is_active());
 
-            // Use helper function for testable decision logic
+            // RAW_PRINT_STATE_OK: pause the collector clock on the printer's own pause.
+            collector->note_job_paused(new_state == PrintJobState::PAUSED);
+
             if (should_start_print_collector(s_arming.prev_state(), new_state, current_progress,
                                              s_arming.is_initial_transition(),
                                              current_print_duration)) {
@@ -905,10 +907,9 @@ void MoonrakerManager::init_print_start_collector() {
                 // signal would be the very state it is waiting to observe.
                 // RAW_PRINT_STATE_OK: Moonraker confirming the print is running
                 // is the collector's authoritative completion signal.
-            } else if (new_state == PrintJobState::PRINTING && collector->is_active()) {
-                // Authoritative signal: Moonraker confirms print is running.
-                // This is the hard cutoff — if the collector is still active when
-                // Klipper reports PRINTING, the pre-print phase is definitively over.
+            } else if (new_state == PrintJobState::PRINTING && collector->is_active() &&
+                       // RAW_PRINT_STATE_OK: resuming a paused macro can still be in PRINT_START.
+                       s_arming.prev_state() != PrintJobState::PAUSED) {
                 spdlog::info("[MoonrakerManager] Authoritative: print_stats.state=printing, "
                              "completing pre-print phase");
                 collector->complete_from_external_signal("Moonraker state=printing");

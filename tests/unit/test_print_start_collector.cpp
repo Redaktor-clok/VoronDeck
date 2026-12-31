@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <regex>
 #include <string>
 #include <thread>
@@ -185,6 +186,16 @@ class PrintStartCollectorHeaterFixture : public LVGLTestFixture {
         drain_async_updates(); // Process reset()'s queued INITIALIZING state
         state_.print_state().reset_print_start_state(); // Override back to IDLE
         drain_async_updates();                          // Process the IDLE update
+    }
+
+    void start_idle_fallbacks(std::optional<float> prediction = std::nullopt) {
+        collector().start();
+        drain_async_updates();
+        reset_collector_to_idle();
+        collector().enable_fallbacks();
+        if (prediction) {
+            PrintStartCollectorTestAccess::set_predicted_total(collector(), *prediction);
+        }
     }
 
     int get_current_progress() {
@@ -1868,11 +1879,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
     // that stretch is already inside the at-target band.
     helix::sim::SimulatedClock::ManualScope clock(helix::sim::SimSpeed::of(1.0));
     set_all_temps(1020, 1050, 1400, 1400);
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
-    PrintStartCollectorTestAccess::set_predicted_total(collector(), 0.0f);
+    start_idle_fallbacks(0.0f);
     PrintStartCollectorTestAccess::set_elapsed_seconds(collector(), 400);
 
     tick_fallbacks(); // 102.0: short of the band
@@ -1896,11 +1903,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
     // progress toward it.
     helix::sim::SimulatedClock::ManualScope clock(helix::sim::SimSpeed::of(1.0));
     set_all_temps(950, 1050, 2650, 2650);
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
-    PrintStartCollectorTestAccess::set_predicted_total(collector(), 0.0f);
+    start_idle_fallbacks(0.0f);
     PrintStartCollectorTestAccess::set_elapsed_seconds(collector(), 400);
 
     const auto tick_after = [&](int seconds, int bed, int bed_target) {
@@ -1948,10 +1951,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
     // other timeout open. The ceiling ignores it.
     helix::sim::SimulatedClock::ManualScope clock(helix::sim::SimSpeed::of(1.0));
     set_all_temps(1000, 1050, 1400, 1400);
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
+    start_idle_fallbacks();
 
     SECTION("with a prediction") {
         PrintStartCollectorTestAccess::set_predicted_total(collector(), 180.0f);
@@ -1979,10 +1979,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
     // pre-print, and a printer still narrating is not stuck.
     helix::sim::SimulatedClock::ManualScope clock(helix::sim::SimSpeed::of(1.0));
     set_all_temps(1000, 1050, 2650, 2650);
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
+    start_idle_fallbacks();
 
     SECTION("with a prediction") {
         PrintStartCollectorTestAccess::set_predicted_total(collector(), 180.0f);
@@ -2019,11 +2016,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
     // firmware that chatters forever still leaves Preparing.
     helix::sim::SimulatedClock::ManualScope clock(helix::sim::SimSpeed::of(1.0));
     set_all_temps(1000, 1050, 2650, 2650);
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
-    PrintStartCollectorTestAccess::set_predicted_total(collector(), 180.0f);
+    start_idle_fallbacks(180.0f);
     PrintStartCollectorTestAccess::set_elapsed_seconds(collector(), 3590);
 
     send_gcode_response("// waiting for chamber");
@@ -2042,11 +2035,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture, "The ceiling stretches for a 
     // creeping up is not cut at 1800s.
     helix::sim::SimulatedClock::ManualScope clock(helix::sim::SimSpeed::of(1.0));
     set_all_temps(1000, 1050, 2650, 2650);
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
-    PrintStartCollectorTestAccess::set_predicted_total(collector(), 1000.0f);
+    start_idle_fallbacks(1000.0f);
     PrintStartCollectorTestAccess::set_elapsed_seconds(collector(), 1840);
     tick_fallbacks();
 
@@ -2067,11 +2056,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
     // the printer said nothing. Past the ceiling it does not hold Preparing
     // open the way a matched line does.
     set_all_temps(1000, 1050, 2650, 2650);
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
-    PrintStartCollectorTestAccess::set_predicted_total(collector(), 180.0f);
+    start_idle_fallbacks(180.0f);
     PrintStartCollectorTestAccess::set_elapsed_seconds(collector(), 1850);
 
     // The generic profile's heating_bed rule: a target, and the bed more than 2C short.
@@ -2090,11 +2075,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
     // firing is one.
     helix::sim::SimulatedClock::ManualScope clock(helix::sim::SimSpeed::of(1.0));
     set_all_temps(1050, 1050, 2650, 2650);
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
-    PrintStartCollectorTestAccess::set_predicted_total(collector(), 0.0f);
+    start_idle_fallbacks(0.0f);
     PrintStartCollectorTestAccess::set_elapsed_seconds(collector(), 400);
 
     client().dispatch_status_update({{"heater_bed", {{"temperature", 23.5}, {"target", 60.0}}}});
@@ -2114,10 +2095,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
                  "[print][collector][soak]") {
     REQUIRE(PrintStartProfile::load_default()->name() == "Generic");
     set_all_temps(300, 1050, 2650, 2650);
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
+    start_idle_fallbacks();
 
     // The generic heating_bed rule enters bed heating on the climb.
     client().dispatch_status_update({{"heater_bed", {{"temperature", 30.0}, {"target", 105.0}}}});
@@ -2934,12 +2912,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
 TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
                  "Timeout does not fire while pre-print activity is recent",
                  "[print][collector][timeout]") {
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
-
-    PrintStartCollectorTestAccess::set_predicted_total(collector(), 0.0f);
+    start_idle_fallbacks(0.0f);
     set_all_temps(1050, 1050, 2650, 2650); // both heaters at target
     PrintStartCollectorTestAccess::set_elapsed_seconds(collector(), 400);
     // ...but the printer spoke 10 seconds ago.
@@ -2952,12 +2925,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
 
 TEST_CASE_METHOD(PrintStartCollectorHeaterFixture, "Timeout fires once the printer goes quiet",
                  "[print][collector][timeout]") {
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
-
-    PrintStartCollectorTestAccess::set_predicted_total(collector(), 0.0f);
+    start_idle_fallbacks(0.0f);
     set_all_temps(1050, 1050, 2650, 2650);
     PrintStartCollectorTestAccess::set_elapsed_seconds(collector(), 400);
     // Nothing heard for well over the quiet window — this one really is stuck.
@@ -2973,12 +2941,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
                  "[print][collector][timeout][k2]") {
     // The K2 Plus pre-print runs ~1140s: heat, then a ~390s mesh, then purge,
     // well past 2.5x a 185s prediction.
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
-
-    PrintStartCollectorTestAccess::set_predicted_total(collector(), 185.0f);
+    start_idle_fallbacks(185.0f);
     set_all_temps(1050, 1050, 2650, 2650);
     PrintStartCollectorTestAccess::set_elapsed_seconds(collector(), 1100);
     PrintStartCollectorTestAccess::set_last_activity_seconds_ago(collector(), 3);
@@ -2992,10 +2955,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
                  "A heater sampled during the last print is not climbing on the next",
                  "[print][collector][timeout]") {
     // The last print's final fallback sample caught the bed mid-climb.
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
+    start_idle_fallbacks();
     set_all_temps(500, 1050, 2650, 2650);
     tick_fallbacks();
     REQUIRE(get_current_phase() != PrintStartPhase::COMPLETE);
@@ -3003,11 +2963,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture,
     drain_async_updates();
 
     // The next print starts with the bed hot, just short of its target, and quiet.
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
-    PrintStartCollectorTestAccess::set_predicted_total(collector(), 0.0f);
+    start_idle_fallbacks(0.0f);
     set_all_temps(1040, 1050, 2650, 2650);
     PrintStartCollectorTestAccess::set_elapsed_seconds(collector(), 400);
 
@@ -3021,12 +2977,7 @@ TEST_CASE_METHOD(PrintStartCollectorHeaterFixture, "A probe line counts as pre-p
                  "[print][collector][timeout]") {
     // Mesh probing is the longest silent-to-the-profile stretch on many
     // firmwares: no phase pattern matches for minutes, only probe lines.
-    collector().start();
-    drain_async_updates();
-    reset_collector_to_idle();
-    collector().enable_fallbacks();
-
-    PrintStartCollectorTestAccess::set_predicted_total(collector(), 0.0f);
+    start_idle_fallbacks(0.0f);
     set_all_temps(1050, 1050, 2650, 2650);
     PrintStartCollectorTestAccess::set_elapsed_seconds(collector(), 400);
 

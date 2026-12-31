@@ -129,6 +129,17 @@ TEST_CASE_METHOD(LVGLTestFixture, "Post-unload grace arms when an operation ends
     ams.init_subjects(false);
     auto* backend = install_probe();
 
+    SECTION("A late toolhead sensor clears without cancelling the unload grace") {
+        backend->report_loaded(true);
+        step(backend, AmsAction::UNLOADING);
+        step(backend, AmsAction::IDLE);
+        step(backend, AmsAction::IDLE);
+        CHECK(armed());
+        backend->report_loaded(false);
+        step(backend, AmsAction::IDLE);
+        CHECK(armed());
+    }
+
     SECTION("UNLOADING -> IDLE arms") {
         step(backend, AmsAction::UNLOADING);
         CHECK_FALSE(armed()); // not until the operation actually ends

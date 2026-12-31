@@ -97,7 +97,7 @@ class HomingGateAPI : public MoonrakerAPI {
         g28_success_ = nullptr;
         g28_error_ = nullptr;
         if (cb) {
-            cb();
+            MoonrakerAPI::execute_gcode("G28", std::move(cb), nullptr);
         }
     }
 
@@ -222,8 +222,8 @@ class InputShaperCalibratorTestFixture : public LVGLTestFixture {
 
     void release_homing() {
         api_->finish_homing();
-        // ensure_homed_then() wraps its callbacks in AsyncLifetimeGuard::bg_cb(),
-        // which routes through the UpdateQueue rather than running inline.
+        // The G28 acknowledgement and the fresh toolhead report have separate callbacks.
+        helix::ui::UpdateQueue::instance().drain();
         helix::ui::UpdateQueue::instance().drain();
     }
 

@@ -222,6 +222,9 @@ class PrintStartCollector : public std::enable_shared_from_this<PrintStartCollec
      */
     void complete_from_external_signal(const char* source);
 
+    /// Hold preparation deadlines across a printer pause. Main thread.
+    void note_job_paused(bool paused);
+
     /**
      * @brief Record an observed current_layer value for this print
      *
@@ -750,6 +753,9 @@ class PrintStartCollector : public std::enable_shared_from_this<PrintStartCollec
     helix::sim::SimulatedClock::time_point hold_until_ =
         helix::sim::SimulatedClock::time_point::min();
     helix::sim::SimulatedClock::duration held_for_{};
+    std::optional<helix::sim::SimulatedClock::time_point> paused_since_;
+    helix::sim::SimulatedClock::duration paused_for_{};
+    bool was_paused_ = false;
 
     // Profile for signal/pattern matching (set via set_profile() or loaded by start())
     std::shared_ptr<PrintStartProfile> profile_;

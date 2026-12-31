@@ -840,27 +840,19 @@ AmsError AmsSubscriptionBackend::ensure_homed_then(
         return AmsErrorHelper::success();
     }
 
-    auto token = lifetime_.token();
-    api_->execute_gcode(
-        "G28",
-        [this, token, gcode = std::move(gcode), on_complete, on_error, timeout_ms, silent,
+    // The backend already determined that homing is required. Verify the fresh
+    // XYZ report before dispatch, just as for panel-initiated operations.
+    helix::ensure_homed_then(
+        api_, lifetime_,
+        [this, gcode = std::move(gcode), on_complete, on_error, timeout_ms, silent,
          caller_surfaces_errors, bypass_busy_gate, after_home_valid]() {
-            // L081 Mechanism C: the ack lands on a bg thread and dispatch_payload
-            // touches api_/members. Marshal to main.
-            token.defer("AmsSubscriptionBackend::ensure_homed_then_g28_success",
-                        [this, gcode, on_complete, on_error, timeout_ms, silent,
-                         caller_surfaces_errors, bypass_busy_gate, after_home_valid]() {
-                            if (after_home_valid && !after_home_valid())
-                                return;
-                            dispatch_payload(gcode, on_complete, on_error, timeout_ms, silent,
-                                             caller_surfaces_errors, bypass_busy_gate);
-                        });
+            if (after_home_valid && !after_home_valid())
+                return;
+            dispatch_payload(gcode, on_complete, on_error, timeout_ms, silent,
+                             caller_surfaces_errors, bypass_busy_gate);
         },
-        [this, token, pre_err](const MoonrakerError& err) {
-            token.defer("AmsSubscriptionBackend::ensure_homed_then_g28_error",
-                        [this, err, pre_err]() { handle_dispatch_error(err, pre_err); });
-        },
-        IMoonrakerAPI::kHomingTimeoutMs, /*silent=*/false, /*on_queued=*/nullptr,
+        [this, pre_err](const MoonrakerError& err) { handle_dispatch_error(err, pre_err); },
+        HomingPolicy::Always,
         // The G28 error leg lands in handle_dispatch_error(), which without a
         // caller callback only logs and resets the action to IDLE. Its ownership
         // answer is the caller's, not this wrapper's — and on this leg the

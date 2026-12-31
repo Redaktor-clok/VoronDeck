@@ -80,7 +80,8 @@ TEST_CASE_METHOD(LVGLUITestFixture, "ams_slot: creates with valid structure",
     lv_obj_delete(slot);
 }
 
-TEST_CASE_METHOD(LVGLUITestFixture, "ams_slot: simple card centres badge and keeps selection after status updates",
+TEST_CASE_METHOD(LVGLUITestFixture,
+                 "ams_slot: simple card centres badge and keeps selection after status updates",
                  "[ui][ams_slot][simple-card]") {
     ui_ams_slot_register();
     auto& ams = AmsState::instance();
@@ -103,7 +104,8 @@ TEST_CASE_METHOD(LVGLUITestFixture, "ams_slot: simple card centres badge and kee
     process_lvgl(20);
     CHECK(lv_obj_get_style_border_opa(slot, LV_PART_MAIN) == LV_OPA_COVER);
     CHECK(lv_obj_get_style_bg_opa(slot, LV_PART_MAIN) == LV_OPA_10);
-    CHECK(lv_color_eq(lv_obj_get_style_bg_color(badge, LV_PART_MAIN), theme_manager_get_color("primary")));
+    CHECK(lv_color_eq(lv_obj_get_style_bg_color(badge, LV_PART_MAIN),
+                      theme_manager_get_color("primary")));
     lv_subject_set_int(ams.get_slot_active_loaded_subject(0), 0);
     process_lvgl(20);
     CHECK(lv_obj_get_style_border_opa(slot, LV_PART_MAIN) == LV_OPA_TRANSP);
@@ -394,6 +396,14 @@ TEST_CASE_METHOD(LVGLUITestFixture, "ams_slot: material label binds to subject",
     std::string label_text = UITest::get_text(material_label);
     REQUIRE(label_text == "PLA");
 
+    auto* overlay = lv_obj_create(test_screen());
+    ui_ams_slot_set_layout_info(slot, 0, 24);
+    ui_ams_slot_move_label_to_layer(slot, overlay, 20, 40);
+    REQUIRE(lv_obj_get_parent(material_label) == overlay);
+    REQUIRE(lv_obj_get_child_count(overlay) == 2);
+    for (int i = 0; i < 2; ++i) {
+        CHECK_FALSE(lv_obj_has_flag(lv_obj_get_child(overlay, i), LV_OBJ_FLAG_CLICKABLE));
+    }
     lv_obj_delete(slot);
 }
 
