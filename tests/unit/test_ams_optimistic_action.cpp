@@ -681,6 +681,7 @@ TEST_CASE_METHOD(OptimisticSidebarFixture,
         REQUIRE(hh.load_filament(1).success());
         REQUIRE(api_.sent.size() == 1);
         CHECK(api_.sent[0] == "G28");
+        client_.set_object_status("toolhead", {{"homed_axes", "xyz"}});
         api_.ack_held(); // the G28 answers about 19 s later
         settle_queue();
         CHECK(ignored_ticks() == before);

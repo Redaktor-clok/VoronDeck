@@ -959,7 +959,10 @@ TEST_CASE("Happy Hare unload_filament under bypass sends MMU_UNLOAD", "[ams][hap
     auto result = helper.unload_filament(-2);
 
     REQUIRE(result.success());
-    helix::ui::UpdateQueue::instance().drain(); // a pre-op G28 hands off on the queue
+    // The recorder acknowledges G28 without moving the simulated axes.
+    client.set_object_status("toolhead", {{"homed_axes", "xyz"}});
+    helix::ui::UpdateQueue::instance().drain(); // G28 ack requests a fresh report
+    helix::ui::UpdateQueue::instance().drain(); // verified XYZ releases the unload
     REQUIRE(api.contains("MMU_UNLOAD"));
 }
 
